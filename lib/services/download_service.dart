@@ -14,6 +14,7 @@ import 'chunked_downloader.dart';
 import 'dash_downloader.dart';
 import 'device_resources.dart';
 import 'download_archive_service.dart';
+import 'downloader_utils.dart';
 import 'filename_template.dart';
 import 'hls_downloader.dart';
 import 'library_folders.dart';
@@ -77,6 +78,8 @@ class DownloadRecord {
     this.thumbnail,
     this.uploader,
     this.folder,
+    this.container = 'original',
+    this.audioFormat = 'm4a',
   });
 
   final String taskId;
@@ -128,6 +131,12 @@ class DownloadRecord {
   /// Relative library folder for this download, or null for the root.
   final String? folder;
 
+  /// Requested output container: `original`, `mp4`, or `webm`.
+  final String container;
+
+  /// Preferred extracted audio container: `m4a`, `opus`, or `original`.
+  final String audioFormat;
+
   DownloadRecord copyWith({
     String? taskId,
     String? filename,
@@ -150,6 +159,8 @@ class DownloadRecord {
     String? thumbnail,
     String? uploader,
     Object? folder = _unset,
+    String? container,
+    String? audioFormat,
   }) =>
       DownloadRecord(
         taskId: taskId ?? this.taskId,
@@ -184,6 +195,8 @@ class DownloadRecord {
         thumbnail: thumbnail ?? this.thumbnail,
         uploader: uploader ?? this.uploader,
         folder: identical(folder, _unset) ? this.folder : folder as String?,
+        container: container ?? this.container,
+        audioFormat: audioFormat ?? this.audioFormat,
       );
 
   MediaItem toMediaItem() => MediaItem(
@@ -236,6 +249,8 @@ class DownloadRecord {
         'thumbnail': thumbnail,
         'uploader': uploader,
         'folder': folder,
+        'container': container,
+        'audioFormat': audioFormat,
       };
 
   factory DownloadRecord.fromJson(Map<String, dynamic> json) => DownloadRecord(
@@ -280,6 +295,16 @@ class DownloadRecord {
         thumbnail: json['thumbnail'] as String?,
         uploader: json['uploader'] as String?,
         folder: json['folder'] as String?,
+        container: switch (json['container'] as String?) {
+          'mp4' => 'mp4',
+          'webm' => 'webm',
+          _ => 'original',
+        },
+        audioFormat: switch (json['audioFormat'] as String?) {
+          'opus' => 'opus',
+          'original' => 'original',
+          _ => 'm4a',
+        },
       );
 }
 
@@ -332,12 +357,11 @@ class DownloadService extends ChangeNotifier {
   List<String> get pendingIds => List.unmodifiable(_pending);
 
   void moveQueued(String taskId, int delta) {
-    final index = _pending.indexOf(taskId);
-    if (index < 0) return;
-    final target = (index + delta).clamp(0, _pending.length - 1);
-    if (target == index) return;
-    final id = _pending.removeAt(index);
-    _pending.insert(target, id);
+    final reordered = reorderQueue(_pending, taskId, delta);
+    if (listEquals(_pending, reordered)) return;
+    _pending
+      ..clear()
+      ..addAll(reordered);
     _notify(force: true);
     _schedulePersist();
   }
@@ -472,6 +496,8 @@ class DownloadService extends ChangeNotifier {
       thumbnail: item.thumbnail,
       uploader: item.uploader,
       folder: targetFolder,
+      container: options?.container ?? 'original',
+      audioFormat: options?.audioFormat ?? 'm4a',
     );
     _records[taskId] = record;
     _notify(force: true);
@@ -629,6 +655,8 @@ class DownloadService extends ChangeNotifier {
         separateAudio: record.separateAudio,
         wifiOnly: record.wifiOnly,
         priority: record.priority,
+        container: record.container,
+        audioFormat: record.audioFormat,
       ),
     );
   }
@@ -699,6 +727,147 @@ class DownloadService extends ChangeNotifier {
     _records.removeWhere((_, record) => record.state.isFinal);
     _notify(force: true);
     _schedulePersist();
+  }
+
+  Future<int> importHistory(String raw) async {
+    final text = raw.trim();
+    if (text.isEmpty) {
+      throw const FormatException('The history is empty.');
+    }
+    final List<dynamic> entries;
+    if (text.startsWith('[')) {
+      final decoded = jsonDecode(text);
+      if (decoded is! List) {
+        throw const FormatException('The history must be a JSON array.');
+      }
+      entries = decoded;
+    } else {
+      entries = _csvHistoryRows(text);
+    }
+    final seen = _records.values
+        .where((record) => record.state == DownloadState.complete)
+        .map((record) => '${record.url}|${record.formatId ?? ''}')
+        .toSet();
+    var imported = 0;
+    for (final entry in entries) {
+      if (entry is! Map) continue;
+      final json = Map<String, dynamic>.from(entry);
+      final url = (json['url'] as String? ?? '').trim();
+      if (url.isEmpty) continue;
+      final record = DownloadRecord.fromJson(json);
+      final key = '${record.url}|${record.formatId ?? ''}';
+      if (!seen.add(key)) continue;
+      var taskId = record.taskId;
+      if (taskId.isEmpty || _records.containsKey(taskId)) {
+        taskId =
+            'imported-${DateTime.now().microsecondsSinceEpoch}-$imported';
+      }
+      _records[taskId] = record.copyWith(
+        taskId: taskId,
+        state: DownloadState.complete,
+        progress: 1,
+      );
+      imported++;
+    }
+    if (imported > 0) {
+      _notify(force: true);
+      _schedulePersist();
+    }
+    return imported;
+  }
+
+  List<Map<String, dynamic>> _csvHistoryRows(String text) {
+    final rows = _parseCsv(text);
+    if (rows.isEmpty) return const [];
+    const aliases = {
+      'url': 'url',
+      'title': 'title',
+      'filename': 'filename',
+      'file': 'filename',
+      'type': 'type',
+      'filepath': 'filePath',
+      'path': 'filePath',
+      'sourcepage': 'sourcePage',
+      'source': 'sourcePage',
+      'formatid': 'formatId',
+      'format': 'formatId',
+      'uploader': 'uploader',
+      'createdat': 'createdAt',
+      'date': 'createdAt',
+      'downloadedat': 'createdAt',
+      'expectedbytes': 'expectedBytes',
+      'size': 'expectedBytes',
+      'mimetype': 'mimeType',
+    };
+    final header = [
+      for (final cell in rows.first) _normalizeCsvKey(cell),
+    ];
+    final hasHeader = header.any((key) => aliases.containsKey(key));
+    final start = hasHeader ? 1 : 0;
+    final result = <Map<String, dynamic>>[];
+    for (var i = start; i < rows.length; i++) {
+      final row = rows[i];
+      if (row.every((cell) => cell.trim().isEmpty)) continue;
+      final json = <String, dynamic>{};
+      for (var column = 0; column < row.length; column++) {
+        final key = hasHeader
+            ? (column < header.length ? aliases[header[column]] : null)
+            : (column == 0 ? 'url' : null);
+        if (key == null) continue;
+        final value = row[column].trim();
+        if (value.isEmpty) continue;
+        if (key == 'expectedBytes') {
+          final bytes = int.tryParse(value);
+          if (bytes != null) json[key] = bytes;
+        } else {
+          json[key] = value;
+        }
+      }
+      result.add(json);
+    }
+    return result;
+  }
+
+  String _normalizeCsvKey(String value) =>
+      value.trim().toLowerCase().replaceAll(RegExp(r'[\s_-]'), '');
+
+  List<List<String>> _parseCsv(String text) {
+    final rows = <List<String>>[];
+    var row = <String>[];
+    final field = StringBuffer();
+    var quoted = false;
+    for (var i = 0; i < text.length; i++) {
+      final char = text[i];
+      if (quoted) {
+        if (char == '"') {
+          if (i + 1 < text.length && text[i + 1] == '"') {
+            field.write('"');
+            i++;
+          } else {
+            quoted = false;
+          }
+        } else {
+          field.write(char);
+        }
+      } else if (char == '"') {
+        quoted = true;
+      } else if (char == ',') {
+        row.add(field.toString());
+        field.clear();
+      } else if (char == '\n') {
+        row.add(field.toString());
+        field.clear();
+        rows.add(row);
+        row = <String>[];
+      } else if (char != '\r') {
+        field.write(char);
+      }
+    }
+    if (field.isNotEmpty || row.isNotEmpty) {
+      row.add(field.toString());
+      rows.add(row);
+    }
+    return rows;
   }
 
   String exportQueuedTasks() => jsonEncode([
@@ -828,6 +997,12 @@ class DownloadService extends ChangeNotifier {
         next = next.copyWith(filePath: file.path);
         _records[task.taskId] = next;
       }
+      unawaited(NotificationService.downloadComplete(
+        next.title,
+        taskId: task.taskId,
+        uploader: next.uploader,
+        filePath: next.filePath,
+      ));
     }
     _notify(force: true);
     _schedulePersist();
@@ -1319,13 +1494,20 @@ class DownloadService extends ChangeNotifier {
         progress: 1,
         expectedBytes: await post.$1.length(),
         filePath: post.$1.path,
+        filename: post.$1.uri.pathSegments.isEmpty
+            ? current.filename
+            : post.$1.uri.pathSegments.last,
         error: post.$2,
         isLive: result.isLive,
       );
       _notify(force: true);
       _schedulePersist();
-      unawaited(
-          NotificationService.downloadComplete(current.title, taskId: id));
+      unawaited(NotificationService.downloadComplete(
+        current.title,
+        taskId: id,
+        uploader: current.uploader,
+        filePath: current.filePath,
+      ));
     } on _DownloadCanceled {
       final current = _records[id];
       if (current != null) {
@@ -1416,6 +1598,8 @@ class DownloadService extends ChangeNotifier {
       unawaited(NotificationService.downloadComplete(
         current.title,
         taskId: record.taskId,
+        uploader: current.uploader,
+        filePath: post.$1.path,
       ));
     } catch (error) {
       if (_records[record.taskId]?.state == DownloadState.canceled) return;
@@ -1441,6 +1625,8 @@ class DownloadService extends ChangeNotifier {
         type: record.type,
         audioOnly: record.audioOnly,
         separateAudio: record.separateAudio,
+        container: record.container,
+        audioFormat: record.audioFormat,
       );
       final warnings = <String>[
         if (warning != null && warning.isNotEmpty) warning,

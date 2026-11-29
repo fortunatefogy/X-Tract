@@ -1441,6 +1441,45 @@ def _extract_items(info, raw_url):
                 "is_downloadable": True,
             }
         )
+    seen_audio_languages = set()
+    for audio in direct_audio_formats:
+        language = str(audio.get("language") or "").strip()
+        if not language or language in seen_audio_languages:
+            continue
+        if len(seen_audio_languages) >= 4:
+            break
+        if any(
+            entry["format_id"] == audio.get("format_id")
+            for entry in audio_options
+        ):
+            seen_audio_languages.add(language)
+            continue
+        seen_audio_languages.add(language)
+        extension = str(audio.get("ext") or "m4a").lower()
+        label = f"Audio ({language}, {extension.upper()})"
+        audio_options.append(
+            {
+                "url": audio.get("url"),
+                "type": "audio",
+                "title": f"{title} · {label}"[:300],
+                "group_title": title,
+                "quality_label": label,
+                "mime_type": audio.get("mime_type")
+                or _mime_for("audio", extension),
+                "thumbnail": thumbnail,
+                "source_page": source_page,
+                "size": _size_of(audio),
+                "width": None,
+                "height": None,
+                "duration": duration,
+                "uploader": uploader,
+                "format_id": audio.get("format_id"),
+                "found_in": "yt-dlp audio track",
+                "request_headers": _audio_headers(info),
+                "requires_extractor": False,
+                "is_downloadable": True,
+            }
+        )
     for audio in audio_candidates:
         if not _is_manifest_format(audio):
             continue
@@ -1517,6 +1556,58 @@ def _extract_items(info, raw_url):
                     "uploader": uploader,
                     "format_id": track.get("name") or f"subtitle-{language}",
                     "found_in": "yt-dlp subtitles",
+                    "request_headers": _headers_for(track, info),
+                    "requires_extractor": False,
+                    "is_downloadable": True,
+                }
+            )
+
+    auto_count = 0
+    for language, tracks in (info.get("automatic_captions") or {}).items():
+        if not isinstance(tracks, list):
+            continue
+        for track in tracks:
+            if auto_count >= 10:
+                break
+            if not isinstance(track, dict):
+                continue
+            subtitle_url = track.get("url")
+            if not isinstance(subtitle_url, str):
+                continue
+            if urlparse(subtitle_url).scheme not in ("http", "https"):
+                continue
+            if subtitle_url in seen_subtitles:
+                continue
+            seen_subtitles.add(subtitle_url)
+            extension = str(track.get("ext") or "vtt").lower()
+            label = str(track.get("name") or language)
+            if "auto" not in label.lower():
+                label = f"{language} (auto)"
+            auto_count += 1
+            results.append(
+                {
+                    "url": subtitle_url,
+                    "type": "subtitle",
+                    "title": f"{title} · {label}"[:300],
+                    "group_title": title,
+                    "quality_label": label,
+                    "mime_type": {
+                        "srt": "application/x-subrip",
+                        "ttml": "application/ttml+xml",
+                        "ass": "text/x-ass",
+                        "ssa": "text/x-ssa",
+                    }.get(extension, "text/vtt"),
+                    "thumbnail": None,
+                    "source_page": source_page,
+                    "size": _size_of(track),
+                    "width": None,
+                    "height": None,
+                    "duration": duration,
+                    "uploader": uploader,
+                    "format_id": (
+                        track.get("name") or f"auto-subtitle-{language}"
+                    ),
+                    "found_in": "yt-dlp automatic captions",
                     "request_headers": _headers_for(track, info),
                     "requires_extractor": False,
                     "is_downloadable": True,

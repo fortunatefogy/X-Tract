@@ -76,6 +76,61 @@ class _CookiesScreenState extends State<CookiesScreen> {
     }
   }
 
+  Future<void> _exportEncrypted() async {
+    final controller = TextEditingController();
+    final password = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Encrypt cookie export'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: 'Password',
+            helperText: 'You will need it to restore the file.',
+          ),
+          onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+            child: const Text('Encrypt'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (password == null || password.isEmpty || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final data = await _service.exportEncrypted(password);
+      final now = DateTime.now();
+      final stamp = '${now.year}'
+          '${now.month.toString().padLeft(2, '0')}'
+          '${now.day.toString().padLeft(2, '0')}';
+      final saved = await ExportService.instance.saveText(
+        name: 'linky-cookies-$stamp.linkyenc',
+        text: data,
+      );
+      if (!mounted) return;
+      _toast(
+        saved == null
+            ? 'Could not save cookies.'
+            : 'Encrypted cookies saved to $saved.',
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _toast('Could not export cookies: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _import() async {
     try {
       final file = await openFile(
@@ -100,6 +155,84 @@ class _CookiesScreenState extends State<CookiesScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _manageHost(CookieHostSummary host) async {
+    setState(() => _busy = true);
+    try {
+      final cookies = await _service.cookiesForHost(host.host);
+      final disabled = await _service.disabledCookies(host.host);
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (sheetContext) => StatefulBuilder(
+          builder: (sheetContext, setSheet) => SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              children: [
+                Text(
+                  host.host,
+                  style: AppText.display(20, color: context.palette.foreground),
+                ),
+                const SizedBox(height: 8),
+                if (cookies.isEmpty && disabled.isEmpty)
+                  Text(
+                    'No cookies for this site.',
+                    style: AppText.body(13,
+                        color: context.palette.mutedForeground),
+                  ),
+                for (final cookie in cookies)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: true,
+                    title: Text(cookie.name),
+                    subtitle: Text(_expiryLabel(cookie.expiresDate)),
+                    onChanged: (value) async {
+                      if (value) return;
+                      await _service.disableCookie(cookie);
+                      cookies.remove(cookie);
+                      disabled.add(StoredCookie.fromCookie(cookie));
+                      setSheet(() {});
+                    },
+                  ),
+                for (final cookie in disabled)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: false,
+                    title: Text(cookie.name),
+                    subtitle: Text('Disabled · ${_expiryLabel(cookie.expiresDate)}'),
+                    onChanged: (value) async {
+                      if (!value) return;
+                      await _service.enableCookie(cookie);
+                      disabled.remove(cookie);
+                      cookies.add(cookie.toCookie());
+                      setSheet(() {});
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (!mounted) return;
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      _toast('Could not update cookies: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _expiryLabel(int? expires) {
+    if (expires == null || expires <= 0) return 'Session cookie';
+    final date = DateTime.fromMillisecondsSinceEpoch(expires);
+    final stamp = '${date.year}-${date.month.toString().padLeft(2, '0')}-'
+        '${date.day.toString().padLeft(2, '0')}';
+    return date.isBefore(DateTime.now()) ? 'Expired $stamp' : 'Expires $stamp';
   }
 
   Future<void> _clearHost(CookieHostSummary host) async {
@@ -228,6 +361,12 @@ class _CookiesScreenState extends State<CookiesScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _busy || _hosts.isEmpty ? null : _exportEncrypted,
+              icon: const Icon(Icons.lock_outline_rounded, size: 18),
+              label: const Text('Export encrypted'),
+            ),
             const SizedBox(height: 18),
             if (_loading)
               const Padding(
@@ -297,6 +436,15 @@ class _CookiesScreenState extends State<CookiesScreen> {
                               ),
                             ),
                           ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: _busy ? null : () => _manageHost(host),
+                        tooltip: 'Manage ${host.host} cookies',
+                        icon: Icon(
+                          Icons.tune_rounded,
+                          size: 18,
+                          color: palette.mutedForeground,
                         ),
                       ),
                       IconButton(

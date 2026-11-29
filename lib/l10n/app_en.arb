@@ -1,0 +1,30 @@
+{
+  "@@locale": "en",
+  "appTitle": "Linky",
+  "tabHome": "Home",
+  "tabDownloads": "Downloads",
+  "tabLibrary": "Library",
+  "tabSettings": "Settings",
+  "checkForUpdates": "Check for updates",
+  "checkForUpdatesSubtitle": "Compare with the latest GitHub release",
+  "upToDate": "Linky is up to date ({version}).",
+  "@upToDate": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateAvailableTitle": "Linky {version} is available",
+  "@updateAvailableTitle": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "later": "Later",
+  "copyLink": "Copy link",
+  "releaseLinkCopied": "Release link copied to the clipboard.",
+  "updateCheckFailed": "Could not check for updates right now."
+}

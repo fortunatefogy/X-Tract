@@ -1,10 +1,14 @@
 import 'dart:convert';
 
 import 'bookmarks_service.dart';
+import 'download_archive_service.dart';
 import 'download_service.dart';
 import 'history_service.dart';
 import 'library_folders.dart';
+import 'observer_service.dart';
+import 'preset_service.dart';
 import 'settings_service.dart';
+import 'site_rules_service.dart';
 
 class BackupRestoreResult {
   const BackupRestoreResult({
@@ -12,14 +16,23 @@ class BackupRestoreResult {
     required this.bookmarks,
     required this.folders,
     required this.queued,
+    this.presets = 0,
+    this.siteRules = 0,
+    this.observers = 0,
+    this.archive = 0,
   });
 
   final int history;
   final int bookmarks;
   final int folders;
   final int queued;
+  final int presets;
+  final int siteRules;
+  final int observers;
+  final int archive;
 
-  int get total => history + bookmarks + folders + queued;
+  int get total =>
+      history + bookmarks + folders + queued + presets + siteRules + observers + archive;
 }
 
 class BackupService {
@@ -27,7 +40,7 @@ class BackupService {
 
   static final BackupService instance = BackupService._();
 
-  static const _schema = 1;
+  static const _schema = 2;
 
   Future<String> buildBackup() async {
     final settings =
@@ -47,6 +60,10 @@ class BackupService {
       'bookmarks': BookmarksService.instance.exportBackup(),
       'folders': await LibraryFolders.instance.exportBackup(),
       'queue': jsonDecode(DownloadService.instance.exportQueuedTasks()),
+      'presets': PresetService.instance.exportBackup(),
+      'siteRules': SiteRulesService.instance.exportBackup(),
+      'observers': ObserverService.instance.exportBackup(),
+      'archive': DownloadArchiveService.instance.exportBackup(),
     };
     return const JsonEncoder.withIndent('  ').convert(data);
   }
@@ -84,12 +101,32 @@ class BackupService {
         ? await DownloadService.instance
             .importQueuedTasks(jsonEncode(decoded['queue']))
         : 0;
+    final presets = decoded['presets'] is Map
+        ? await PresetService.instance
+            .importBackup(Map<String, dynamic>.from(decoded['presets']))
+        : 0;
+    final siteRules = decoded['siteRules'] is List
+        ? await SiteRulesService.instance
+            .importBackup(decoded['siteRules'] as List)
+        : 0;
+    final observers = decoded['observers'] is List
+        ? await ObserverService.instance
+            .importBackup(decoded['observers'] as List)
+        : 0;
+    final archive = decoded['archive'] is List
+        ? await DownloadArchiveService.instance
+            .importBackup(decoded['archive'] as List)
+        : 0;
 
     return BackupRestoreResult(
       history: history,
       bookmarks: bookmarks,
       folders: folders,
       queued: queue,
+      presets: presets,
+      siteRules: siteRules,
+      observers: observers,
+      archive: archive,
     );
   }
 }

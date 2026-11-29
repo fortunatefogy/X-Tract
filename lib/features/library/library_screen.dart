@@ -71,6 +71,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   late Future<_LibraryData> _data;
   bool _selecting = false;
   String _filter = 'all';
+  String _groupBy = 'none';
   String _folder = '';
   String _completedSignature = '';
   _LibraryData? _lastLoaded;
@@ -144,6 +145,44 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _filteredFilter = _filter;
     _filteredFilesCache = files;
     return files;
+  }
+
+  List<Object> _groupedFiles(List<File> files) {
+    if (_groupBy == 'none') return List<Object>.of(files);
+    final byPath = <String, DownloadRecord>{
+      for (final record in DownloadService.instance.records)
+        if (record.filePath != null) record.filePath!: record,
+    };
+    final groups = <String, List<File>>{};
+    for (final file in files) {
+      final label = _groupLabel(file, byPath[file.path]);
+      groups.putIfAbsent(label, () => []).add(file);
+    }
+    final keys = groups.keys.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final rows = <Object>[];
+    for (final key in keys) {
+      rows
+        ..add(key)
+        ..addAll(groups[key]!);
+    }
+    return rows;
+  }
+
+  String _groupLabel(File file, DownloadRecord? record) {
+    if (_groupBy == 'type') {
+      final category = _category(file.uri.pathSegments.last);
+      return category[0].toUpperCase() + category.substring(1);
+    }
+    final source = record?.sourcePage;
+    if (source == null || source.isEmpty) return 'Local files';
+    final uri = Uri.tryParse(source);
+    if (uri == null) return 'Local files';
+    if (_groupBy == 'playlist') {
+      final list = uri.queryParameters['list'];
+      if (list != null && list.isNotEmpty) return 'Playlist $list';
+    }
+    return uri.host.isEmpty ? 'Local files' : uri.host;
   }
 
   void _onLockRequested() {
@@ -980,6 +1019,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       : empty);
               final query = _query;
               final files = _filteredFiles(data);
+              final rows = _groupedFiles(files);
               final selectedBytes = _selectedPaths.fold<int>(
                 0,
                 (sum, path) => sum + (data.sizeByPath[path] ?? 0),
@@ -1123,6 +1163,43 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 onChanged: (value) =>
                                     setState(() => _filter = value),
                               ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Text('Group',
+                                      style: AppText.label(11,
+                                          color: palette.mutedForeground)),
+                                  const SizedBox(width: 8),
+                                  DropdownButton<String>(
+                                    value: _groupBy,
+                                    underline: const SizedBox.shrink(),
+                                    dropdownColor: palette.card,
+                                    items: const [
+                                      DropdownMenuItem(
+                                        value: 'none',
+                                        child: Text('None'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'type',
+                                        child: Text('Type'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'site',
+                                        child: Text('Site'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'playlist',
+                                        child: Text('Playlist'),
+                                      ),
+                                    ],
+                                    onChanged: (value) {
+                                      if (value != null) {
+                                        setState(() => _groupBy = value);
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ),
                               if (_filter == 'all' &&
                                   data.folders.isNotEmpty) ...[
                                 const SizedBox(height: 16),
@@ -1162,7 +1239,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           SliverPadding(
                             padding: const EdgeInsets.symmetric(horizontal: 20),
                             sliver: SliverList.builder(
-                              itemCount: files.length + 1,
+                              itemCount: rows.length + 1,
                               itemBuilder: (context, index) {
                                 if (index == 0) {
                                   return Column(
@@ -1178,12 +1255,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     ],
                                   );
                                 }
-                                final file = files[index - 1];
+                                final row = rows[index - 1];
+                                if (row is String) {
+                                  return Padding(
+                                    padding:
+                                        const EdgeInsets.fromLTRB(0, 10, 0, 8),
+                                    child: Text(
+                                      row,
+                                      style: AppText.label(11,
+                                          color: palette.mutedForeground),
+                                    ),
+                                  );
+                                }
+                                final file = row as File;
+                                final fileIndex = files.indexOf(file);
                                 return _fileCard(
                                   file,
                                   data.sizeByPath[file.path],
                                   files,
-                                  index - 1,
+                                  fileIndex < 0 ? 0 : fileIndex,
                                 );
                               },
                             ),

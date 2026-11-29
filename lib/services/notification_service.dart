@@ -28,7 +28,12 @@ class NotificationService {
     } catch (_) {}
   }
 
-  static Future<void> downloadComplete(String title, {String? taskId}) async {
+  static Future<void> downloadComplete(
+    String title, {
+    String? taskId,
+    String? uploader,
+    String? filePath,
+  }) async {
     if (taskId != null) _lastProgress.remove(taskId);
     try {
       await _channel.invokeMethod<bool>(
@@ -36,6 +41,8 @@ class NotificationService {
         {
           'title': title,
           if (taskId != null) 'taskId': taskId,
+          if (uploader != null && uploader.isNotEmpty) 'uploader': uploader,
+          if (filePath != null && filePath.isNotEmpty) 'filePath': filePath,
         },
       );
     } catch (_) {}

@@ -10,6 +10,8 @@ class DownloadOptions {
     this.scheduledAt,
     this.folder,
     this.filenameTemplate = '',
+    this.container = 'original',
+    this.audioFormat = 'm4a',
   });
 
   /// `ask`, `video`, or `audio`.
@@ -24,6 +26,12 @@ class DownloadOptions {
   final String? folder;
   final String filenameTemplate;
 
+  /// `original`, `mp4`, or `webm`.
+  final String container;
+
+  /// Preferred extracted audio container: `m4a` (AAC), `opus`, or `original`.
+  final String audioFormat;
+
   DownloadOptions copyWith({
     String? mode,
     int? maxHeight,
@@ -35,6 +43,8 @@ class DownloadOptions {
     Object? scheduledAt = _unset,
     Object? folder = _unset,
     String? filenameTemplate,
+    String? container,
+    String? audioFormat,
   }) =>
       DownloadOptions(
         mode: mode ?? this.mode,
@@ -49,6 +59,8 @@ class DownloadOptions {
             : scheduledAt as DateTime?,
         folder: identical(folder, _unset) ? this.folder : folder as String?,
         filenameTemplate: filenameTemplate ?? this.filenameTemplate,
+        container: container ?? this.container,
+        audioFormat: audioFormat ?? this.audioFormat,
       );
 
   Map<String, dynamic> toJson() => {
@@ -62,6 +74,8 @@ class DownloadOptions {
         'scheduledAt': scheduledAt?.toIso8601String(),
         'folder': folder,
         'filenameTemplate': filenameTemplate,
+        'container': container,
+        'audioFormat': audioFormat,
       };
 
   factory DownloadOptions.fromJson(Map<String, dynamic> json) =>
@@ -76,7 +90,23 @@ class DownloadOptions {
         scheduledAt: DateTime.tryParse(json['scheduledAt'] as String? ?? ''),
         folder: json['folder'] as String?,
         filenameTemplate: json['filenameTemplate'] as String? ?? '',
+        container: _container(json['container'] as String?),
+        audioFormat: _audioFormat(json['audioFormat'] as String?),
       );
+
+  static String _container(String? value) =>
+      switch (value) {
+        'mp4' => 'mp4',
+        'webm' => 'webm',
+        _ => 'original',
+      };
+
+  static String _audioFormat(String? value) =>
+      switch (value) {
+        'opus' => 'opus',
+        'original' => 'original',
+        _ => 'm4a',
+      };
 
   static const ask = DownloadOptions();
   static const bestVideo = DownloadOptions(mode: 'video');

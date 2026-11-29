@@ -104,6 +104,9 @@ class SettingsService extends ChangeNotifier {
   bool _redirectPromptEnabled = true;
   bool _blockPopups = true;
   bool _clipboardPrompt = true;
+  bool _showDownloadsTab = true;
+  bool _showLibraryTab = true;
+  bool _showSettingsTab = true;
   String _searchEngine = 'google';
   String _customSearchUrl = '';
   String _customHomeUrl = '';
@@ -167,6 +170,9 @@ class SettingsService extends ChangeNotifier {
   String get engineAutoCheck => _engineAutoCheck;
   String get engineLastCheck => _engineLastCheck;
   bool get incognito => _incognito;
+  bool get showDownloadsTab => _showDownloadsTab;
+  bool get showLibraryTab => _showLibraryTab;
+  bool get showSettingsTab => _showSettingsTab;
 
   static const searchEnginePresets = <String>[
     'google',
@@ -369,6 +375,9 @@ class SettingsService extends ChangeNotifier {
         decoded['redirect_prompt_enabled'] as bool? ?? true;
     _blockPopups = decoded['block_popups'] as bool? ?? true;
     _clipboardPrompt = decoded['clipboard_prompt'] as bool? ?? true;
+    _showDownloadsTab = decoded['show_downloads_tab'] as bool? ?? true;
+    _showLibraryTab = decoded['show_library_tab'] as bool? ?? true;
+    _showSettingsTab = decoded['show_settings_tab'] as bool? ?? true;
     _searchEngine = decoded['search_engine'] as String? ?? 'google';
     if (!searchEnginePresets.contains(_searchEngine)) {
       _searchEngine = 'google';
@@ -764,6 +773,27 @@ class SettingsService extends ChangeNotifier {
     await _save();
   }
 
+  Future<void> setShowDownloadsTab(bool value) async {
+    if (_showDownloadsTab == value) return;
+    _showDownloadsTab = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setShowLibraryTab(bool value) async {
+    if (_showLibraryTab == value) return;
+    _showLibraryTab = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setShowSettingsTab(bool value) async {
+    if (_showSettingsTab == value) return;
+    _showSettingsTab = value;
+    notifyListeners();
+    await _save();
+  }
+
   Future<void> setSearchEngine(String value) async {
     if (!searchEnginePresets.contains(value)) return;
     if (_searchEngine == value) return;
@@ -996,6 +1026,9 @@ class SettingsService extends ChangeNotifier {
         'redirect_prompt_enabled': _redirectPromptEnabled,
         'block_popups': _blockPopups,
         'clipboard_prompt': _clipboardPrompt,
+        'show_downloads_tab': _showDownloadsTab,
+        'show_library_tab': _showLibraryTab,
+        'show_settings_tab': _showSettingsTab,
         'search_engine': _searchEngine,
         'custom_search_url': _customSearchUrl,
         'custom_home_url': _customHomeUrl,

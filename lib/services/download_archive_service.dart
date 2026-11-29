@@ -140,6 +140,44 @@ class DownloadArchiveService extends ChangeNotifier {
     return duplicatePath;
   }
 
+  List<Map<String, dynamic>> exportBackup() =>
+      [for (final entry in _byKey.values) entry.toJson()];
+
+  Future<int> importBackup(List<dynamic> raw) async {
+    var added = 0;
+    var changed = false;
+    for (final item in raw.whereType<Map>()) {
+      final entry = ArchiveEntry.fromJson(Map<String, dynamic>.from(item));
+      if (entry.url.isEmpty) continue;
+      final key = keyFor(entry.url, entry.formatId);
+      if (!_byKey.containsKey(key)) added++;
+      _byKey[key] = entry;
+      final hash = entry.hash;
+      if (hash != null && hash.isNotEmpty) {
+        _pathByHash.putIfAbsent(hash, () => entry.path);
+      }
+      changed = true;
+    }
+    if (!changed) return 0;
+    _trim();
+    notifyListeners();
+    await _save();
+    return added;
+  }
+
+  void _trim() {
+    if (_byKey.length <= _maxEntries) return;
+    final ordered = _byKey.entries.toList()
+      ..sort((a, b) => a.value.savedAt.compareTo(b.value.savedAt));
+    for (final old in ordered.take(_byKey.length - _maxEntries)) {
+      _byKey.remove(old.key);
+      final oldHash = old.value.hash;
+      if (oldHash != null && _pathByHash[oldHash] == old.value.path) {
+        _pathByHash.remove(oldHash);
+      }
+    }
+  }
+
   Future<void> clear() async {
     if (_byKey.isEmpty) return;
     _byKey.clear();

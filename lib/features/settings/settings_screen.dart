@@ -1,8 +1,10 @@
 import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:file_selector/file_selector.dart';
 
 import '../../services/adblock_service.dart';
+import '../../services/app_update_service.dart';
 import '../../services/backup_service.dart';
 import '../../services/download_archive_service.dart';
 import '../../services/download_service.dart';
@@ -13,6 +15,7 @@ import '../../services/secure_dns_service.dart';
 import '../../services/settings_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/suggestions_service.dart';
+import '../../l10n/app_localizations.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_ui.dart';
 import '../detection_logs/detection_logs_screen.dart';
@@ -254,7 +257,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _importBackup() async {
     final confirmed = await _confirmAction(
       title: 'Restore a backup?',
-      message: 'Settings, history, bookmarks, folders and queued downloads '
+      message: 'Settings, history, bookmarks, folders, queued downloads, '
+          'presets, site rules, observers and the download archive '
           'will be merged into this install.',
       confirm: 'Restore',
     );
@@ -272,11 +276,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _toast(
         'Restored ${result.total} item(s): '
         '${result.history} history, ${result.bookmarks} bookmarks, '
-        '${result.folders} folders, ${result.queued} queued.',
+        '${result.folders} folders, ${result.queued} queued, '
+        '${result.presets} presets, ${result.siteRules} site rules, '
+        '${result.observers} observers, ${result.archive} archived.',
       );
     } catch (error) {
       if (!mounted) return;
       _toast('Could not restore the backup: $error');
+    }
+  }
+
+  Future<void> _checkForUpdates() async {
+    final l10n = AppLocalizations.of(context);
+    final info = await AppUpdateService.instance.check();
+    if (!mounted) return;
+    if (info == null) {
+      _toast(l10n.updateCheckFailed);
+      return;
+    }
+    if (!info.available) {
+      _toast(l10n.upToDate(info.currentVersion));
+      return;
+    }
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.updateAvailableTitle(info.latestVersion)),
+        content: Text(
+          info.notes.trim().isEmpty
+              ? 'A newer release is available on GitHub.'
+              : info.notes.trim(),
+          maxLines: 10,
+          overflow: TextOverflow.ellipsis,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.later),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n.copyLink),
+          ),
+        ],
+      ),
+    );
+    if (open == true) {
+      await Clipboard.setData(ClipboardData(text: info.url));
+      if (!mounted) return;
+      _toast(l10n.releaseLinkCopied);
     }
   }
 
@@ -541,6 +589,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       'Use the closest accent to Android’s system color (12+)',
                   value: _settings.matchSystemAccent,
                   onChanged: _settings.setMatchSystemAccent,
+                ),
+              ],
+            ),
+            _Group(
+              title: 'Navigation',
+              children: [
+                _SwitchRow(
+                  title: 'Show Downloads tab',
+                  subtitle: 'Hide it to keep the bar shorter',
+                  value: _settings.showDownloadsTab,
+                  onChanged: _settings.setShowDownloadsTab,
+                ),
+                _SwitchRow(
+                  title: 'Show Library tab',
+                  subtitle: 'Hide it to keep the bar shorter',
+                  value: _settings.showLibraryTab,
+                  onChanged: _settings.setShowLibraryTab,
+                ),
+                _SwitchRow(
+                  title: 'Show Settings tab',
+                  subtitle: 'Home always stays visible',
+                  value: _settings.showSettingsTab,
+                  onChanged: _settings.setShowSettingsTab,
                 ),
               ],
             ),
@@ -1145,7 +1216,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 _TapRow(
                   title: 'Export backup',
-                  subtitle: 'Save settings, history, bookmarks and queue',
+                  subtitle: 'Save settings, history, bookmarks, presets, '
+                      'rules, observers and queue',
                   onTap: _exportBackup,
                 ),
                 _TapRow(
@@ -1193,6 +1265,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       builder: (_) => const DetectionLogsScreen(),
                     ),
                   ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            _Group(
+              title: 'Updates',
+              children: [
+                _TapRow(
+                  title: 'Check for updates',
+                  subtitle: 'Compare with the latest GitHub release',
+                  onTap: _checkForUpdates,
                 ),
               ],
             ),

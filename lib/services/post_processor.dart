@@ -32,6 +32,8 @@ class PostProcessor {
     required String type,
     bool audioOnly = false,
     bool separateAudio = false,
+    String container = 'original',
+    String audioFormat = 'm4a',
   }) async {
     if (type != 'video' && type != 'audio') {
       return PostProcessResult(file: file);
@@ -43,11 +45,21 @@ class PostProcessor {
     if ((settings.audioOnlyDownloads || audioOnly) &&
         type == 'video' &&
         !_isAudioFile(current)) {
-      final target = File('${pathStem(current.path)}-audio.m4a');
-      final output = await DeviceResources.instance.extractAudio(
+      final target = File(
+        '${pathStem(current.path)}-audio.${_audioExtension(audioFormat)}',
+      );
+      var output = await DeviceResources.instance.extractAudio(
         current.path,
         target.path,
       );
+      if ((output == null || !await File(output).exists()) &&
+          audioFormat == 'opus') {
+        final fallback = File('${pathStem(current.path)}-audio.m4a');
+        output = await DeviceResources.instance.extractAudio(
+          current.path,
+          fallback.path,
+        );
+      }
       if (output != null && await File(output).exists()) {
         await deleteQuietly(current);
         current = File(output);
@@ -56,9 +68,17 @@ class PostProcessor {
       }
     } else {
       final repair = settings.repairStreams && _needsRepair(current);
-      if ((settings.remuxDownloads || repair) &&
-          !current.path.toLowerCase().endsWith('.mp4')) {
-        final target = File('${pathStem(current.path)}.mp4');
+      final desired = container == 'mp4' || container == 'webm'
+          ? container
+          : null;
+      final lowerCurrent = current.path.toLowerCase();
+      final needsContainer =
+          desired != null && !lowerCurrent.endsWith('.$desired');
+      final needsDefaultRemux = (settings.remuxDownloads || repair) &&
+          !lowerCurrent.endsWith('.mp4');
+      if (type == 'video' && (needsContainer || needsDefaultRemux)) {
+        final extension = needsContainer ? desired : 'mp4';
+        final target = File('${pathStem(current.path)}.$extension');
         final output = await DeviceResources.instance.remuxMedia(
           current.path,
           target.path,
@@ -67,7 +87,10 @@ class PostProcessor {
           await deleteQuietly(current);
           current = File(output);
         } else {
-          warning = 'Could not remux this file; kept the original download.';
+          warning = needsContainer
+              ? 'Could not convert this file to ${extension.toUpperCase()}; '
+                  'kept the original download.'
+              : 'Could not remux this file; kept the original download.';
         }
       }
     }
@@ -76,11 +99,21 @@ class PostProcessor {
         !audioOnly &&
         type == 'video' &&
         !_isAudioFile(current)) {
-      final target = File('${pathStem(current.path)}-audio.m4a');
-      final output = await DeviceResources.instance.extractAudio(
+      final target = File(
+        '${pathStem(current.path)}-audio.${_audioExtension(audioFormat)}',
+      );
+      var output = await DeviceResources.instance.extractAudio(
         current.path,
         target.path,
       );
+      if ((output == null || !await File(output).exists()) &&
+          audioFormat == 'opus') {
+        final fallback = File('${pathStem(current.path)}-audio.m4a');
+        output = await DeviceResources.instance.extractAudio(
+          current.path,
+          fallback.path,
+        );
+      }
       if (output == null || !await File(output).exists()) {
         warning ??= 'Could not save a separate audio file.';
       }
@@ -97,6 +130,9 @@ class PostProcessor {
     }
     return PostProcessResult(file: current, warning: warning);
   }
+
+  String _audioExtension(String audioFormat) =>
+      audioFormat == 'opus' ? 'webm' : 'm4a';
 
   bool _isAudioFile(File file) {
     final name = file.path.toLowerCase();

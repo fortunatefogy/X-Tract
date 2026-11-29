@@ -4,6 +4,7 @@ import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter/material.dart';
 
 import 'features/share/share_host.dart';
+import 'l10n/app_localizations.dart';
 import 'services/biometric_auth.dart';
 import 'services/settings_service.dart';
 import 'services/system_accent_service.dart';
@@ -110,8 +111,10 @@ class _ThemedAppState extends State<_ThemedApp> {
           : _accentColor,
     );
     return MaterialApp(
-      title: 'Comet',
+      onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
       debugShowCheckedModeBanner: false,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       themeMode: _themeMode,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,

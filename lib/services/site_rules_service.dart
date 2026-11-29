@@ -163,6 +163,26 @@ class SiteRulesService extends ChangeNotifier {
     await _save();
   }
 
+  List<Map<String, dynamic>> exportBackup() =>
+      [for (final rule in _rules.values) rule.toJson()];
+
+  Future<int> importBackup(List<dynamic> raw) async {
+    var added = 0;
+    var changed = false;
+    for (final item in raw.whereType<Map>()) {
+      final rule = SiteRule.fromJson(Map<String, dynamic>.from(item));
+      if (rule.host.isEmpty) continue;
+      if (!_rules.containsKey(rule.host)) added++;
+      _rules[rule.host] = rule;
+      changed = true;
+    }
+    if (changed) {
+      notifyListeners();
+      await _save();
+    }
+    return added;
+  }
+
   Future<void> _save() async {
     await _store.write({
       'version': 1,

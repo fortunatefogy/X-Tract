@@ -85,8 +85,15 @@ class _MediaEditorScreenState extends State<MediaEditorScreen> {
   }
 
   Future<void> _save() async {
-    if (_range.end - _range.start < 1) {
-      setState(() => _error = 'Choose a clip of at least one second.');
+    final start = Duration(milliseconds: (_range.start * 1000).round());
+    final end = Duration(milliseconds: (_range.end * 1000).round());
+    final invalid = MediaEditorService.validateTrim(
+      start: start,
+      end: end,
+      duration: _controller.value.duration,
+    );
+    if (invalid != null) {
+      setState(() => _error = invalid);
       return;
     }
     setState(() {
@@ -114,8 +121,8 @@ class _MediaEditorScreenState extends State<MediaEditorScreen> {
           : await MediaEditorService.instance.trim(
               input: widget.file,
               output: output,
-              start: Duration(milliseconds: (_range.start * 1000).round()),
-              end: Duration(milliseconds: (_range.end * 1000).round()),
+              start: start,
+              end: end,
             );
       if (!mounted) return;
       Navigator.of(context).pop(result);

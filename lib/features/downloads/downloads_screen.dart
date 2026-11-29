@@ -136,6 +136,24 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     }
   }
 
+  Future<void> _importHistory() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = data?.text?.trim();
+    if (raw == null || raw.isEmpty) {
+      _toast('The clipboard does not contain a download history.');
+      return;
+    }
+    try {
+      final imported = await DownloadService.instance.importHistory(raw);
+      if (!mounted) return;
+      _toast(imported == 0
+          ? 'No new downloads were imported.'
+          : 'Imported $imported download(s) into history.');
+    } catch (error) {
+      _toast('Could not import the history: $error');
+    }
+  }
+
   Future<bool> _confirm(String title, String message) async {
     final result = await showDialog<bool>(
       context: context,
@@ -285,6 +303,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     if (value == 'export') _exportQueue();
                     if (value == 'exportHistory') _exportHistory();
                     if (value == 'import') _importQueue();
+                    if (value == 'importHistory') _importHistory();
                     if (value == 'openFolder') _openFolder();
                     if (value == 'move') _moveDownloads();
                   },
@@ -333,6 +352,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     const PopupMenuItem(
                       value: 'import',
                       child: Text('Import queue'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'importHistory',
+                      child: Text('Import download history'),
                     ),
                   ],
                 ),

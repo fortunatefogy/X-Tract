@@ -11,12 +11,30 @@ class MediaEditorService {
 
   static const _channel = MethodChannel('linky/media_editor');
 
+  static String? validateTrim({
+    required Duration start,
+    required Duration end,
+    Duration? duration,
+  }) {
+    if (start.isNegative) return 'The clip cannot start before zero.';
+    if (end <= start) return 'The clip end must be after the start.';
+    if (end - start < const Duration(seconds: 1)) {
+      return 'Choose a clip of at least one second.';
+    }
+    if (duration != null && duration > Duration.zero && end > duration) {
+      return 'The clip end must be inside the video.';
+    }
+    return null;
+  }
+
   Future<File> trim({
     required File input,
     required File output,
     required Duration start,
     required Duration end,
   }) async {
+    final error = validateTrim(start: start, end: end);
+    if (error != null) throw FormatException(error);
     final path = await _channel.invokeMethod<String>('trim', {
       'input': input.path,
       'output': output.path,

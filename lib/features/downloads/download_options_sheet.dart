@@ -41,6 +41,8 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
   late bool _wifiOnly;
   late int? _maxHeight;
   late int _priority;
+  late String _container;
+  late String _audioFormat;
   DateTime? _scheduledAt;
   late final TextEditingController _folder;
   late final TextEditingController _template;
@@ -53,6 +55,8 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
     _wifiOnly = widget.initial.wifiOnly;
     _maxHeight = widget.initial.maxHeight;
     _priority = widget.initial.priority;
+    _container = widget.initial.container;
+    _audioFormat = widget.initial.audioFormat;
     _scheduledAt = widget.initial.scheduledAt;
     _folder = TextEditingController(text: widget.initial.folder ?? '');
     _template = TextEditingController(text: widget.initial.filenameTemplate);
@@ -76,6 +80,8 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
         scheduledAt: _scheduledAt,
         folder: _folder.text.trim().isEmpty ? null : _folder.text.trim(),
         filenameTemplate: _template.text.trim(),
+        container: _audioOnly ? 'original' : _container,
+        audioFormat: _audioFormat,
       );
 
   Future<void> _pickSchedule() async {
@@ -162,6 +168,30 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
                         setState(() => _separateAudio = value),
                   ),
                 ),
+              if (_audioOnly || _separateAudio)
+                _Row(
+                  label: 'Audio format',
+                  child: DropdownButton<String>(
+                    value: _audioFormat,
+                    underline: const SizedBox.shrink(),
+                    dropdownColor: palette.card,
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'm4a',
+                        child: Text('M4A (AAC)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'opus',
+                        child: Text('Opus (WebM)'),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setState(() => _audioFormat = value);
+                      }
+                    },
+                  ),
+                ),
               if (!_audioOnly)
                 _Row(
                   label: 'Max quality',
@@ -181,6 +211,22 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
                     onChanged: (value) => setState(() => _maxHeight = value),
                   ),
                 ),
+              _Row(
+                label: 'Container',
+                child: DropdownButton<String>(
+                  value: _container,
+                  underline: const SizedBox.shrink(),
+                  dropdownColor: palette.card,
+                  items: const [
+                    DropdownMenuItem(value: 'original', child: Text('Original')),
+                    DropdownMenuItem(value: 'mp4', child: Text('MP4')),
+                    DropdownMenuItem(value: 'webm', child: Text('WebM')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _container = value);
+                  },
+                ),
+              ),
               _Row(
                 label: 'Wi-Fi only',
                 child: Switch(

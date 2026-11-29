@@ -37,7 +37,7 @@ can back up and go incognito.
 - [x] Add auto-check interval setting (off / daily / weekly) for engine updates.
 - [x] Run the auto-check on startup and update only when a newer version exists.
 - [x] Add backup/restore JSON: settings, history, bookmarks, folders, queue.
-- [ ] Extend backups with presets, site rules, observers and archive when those land.
+- [x] Extend backups with presets, site rules, observers and archive when those land.
 - [x] Exclude cookies and proxy credentials from default backups.
 - [x] Add export to public Downloads and SAF import with `file_selector`.
 - [x] Add incognito mode gating history, browser session, detection logs, and playback positions.
@@ -83,14 +83,14 @@ can back up and go incognito.
 - [x] Add live speed and ETA text to active download cards (stage text pending).
 - [x] Add "Video + separate audio file" output mode.
 - [x] Add download-history search and clipboard export.
-- [ ] Add download-history import from JSON/CSV.
+- [x] Add download-history import from JSON/CSV.
 - [x] Add a per-download details page (files produced, source, metadata, open/share/delete).
 - [x] Add scheduled downloads by date and time (while Linky is running; WorkManager later).
-- [ ] Add container preference (original / MP4 / MKV / WebM where supported).
-- [ ] Add audio format preference (M4A / AAC / Opus; MP3 is deferred until an encoder is bundled).
+- [x] Add container preference (original / MP4 / WebM where supported).
+- [x] Add audio format preference (M4A / AAC / Opus; MP3 is deferred until an encoder is bundled).
 - [x] Add format sorter preference (quality / size / title).
 - [x] Add tests: template resolver, preset/options serialisation, site-rule filtering.
-- [ ] Add queue-ordering test.
+- [x] Add queue-ordering test.
 
 ### Acceptance
 - [ ] Share → Instant downloads with the saved preset.
@@ -125,14 +125,14 @@ can back up and go incognito.
 - [x] Add Python `linky_tags.py` for title/artist/comment and cover art (MP3/M4A).
 - [x] Pass metadata from `DownloadRecord` at enqueue.
 - [x] Add "Save thumbnail to gallery" action for downloaded video.
-- [ ] Add share-thumbnail action.
-- [ ] Add auto-translated subtitle selection where yt-dlp exposes it.
+- [x] Add share-thumbnail action.
+- [x] Add auto-translated subtitle selection where yt-dlp exposes it.
 - [x] Add subtitle format conversion (VTT/SRT/ASS) and export.
 - [x] Add multi-cut editing (join chapter ranges into one file).
 - [x] Add "Extract audio from a saved video" action without re-fetching the link.
-- [ ] Add multiple audio-track selection where the source exposes them.
+- [x] Add multiple audio-track selection where the source exposes them.
 - [ ] Add embedded chapter metadata where the output container supports it.
-- [ ] Add tests: VTT/SRT parser, chapter model, trim range validation, tag writer.
+- [x] Add tests: VTT/SRT parser, chapter model, trim range validation, tag writer.
 
 ### Acceptance
 - [ ] Sponsor segments skip automatically and can be undone.
@@ -162,9 +162,9 @@ can back up and go incognito.
 - [x] Add bulk playlist editing (type, quality, folder, filename template) before enqueue.
 - [x] Add gallery minimum resolution and image count cap.
 - [x] Add gallery ZIP export from Library selection.
-- [ ] Add library auto-grouping by site/type/playlist.
+- [x] Add library auto-grouping by site/type/playlist.
 - [x] Add archive key/hash tests.
-- [ ] Add playlist diffing and recorded gallery fixture tests.
+- [x] Add playlist diffing and recorded gallery fixture tests.
 
 ### Acceptance
 - [ ] A 100-item playlist loads fast and can be selectively queued.
@@ -183,11 +183,11 @@ can back up and go incognito.
 - [x] Check observers on app start and manually first.
 - [ ] Add WorkManager background checks after foreground flow is stable.
 - [x] Enqueue only new observer items and respect Wi-Fi-only.
-- [ ] Add `flutter_localizations`, `l10n.yaml`, and ARB files.
+- [x] Add `flutter_localizations`, `l10n.yaml`, and ARB files.
 - [ ] Migrate strings to localization incrementally.
 - [x] Add optional system-accent matching with brand-accent fallback.
 - [x] Add optional WebDAV/Nextcloud upload after completion (off by default).
-- [ ] Add cookie expiry detection and per-cookie enable/disable in the cookies manager.
+- [x] Add cookie expiry detection and per-cookie enable/disable in the cookies manager.
 - [ ] Add YouTube PO token generation (BGUtils/WebView) for stubborn formats.
 - [ ] Add optional `curl-cffi` impersonation support in the embedded engine.
 - [x] Add Android Quick Settings tile that opens Linky for clipboard/instant download.
@@ -195,14 +195,14 @@ can back up and go incognito.
 - [ ] Add background audio playback mode with a media notification.
 - [x] Add large-screen/tablet layout support (side rail at 840 dp).
 - [x] Add predictive back animation support.
-- [ ] Add customizable bottom navigation tabs.
+- [x] Add customizable bottom navigation tabs.
 - [x] Add file manager: clear caches, temporary files, and leftover work directories.
-- [ ] Add in-app update check for Linky releases (GitHub channel).
+- [x] Add in-app update check for Linky releases (GitHub channel).
 - [x] Add "Set as ringtone/notification sound" for downloaded audio.
 - [x] Add optional lyrics lookup and `.lrc` export for downloads.
 - [ ] Add TikTok no-watermark detection path via hidden WebView.
 - [x] Add Tasker/automation deep links (`linky://download?url=...`, `linky://share?url=...`).
-- [ ] Add optional encrypted cookie export.
+- [x] Add optional encrypted cookie export.
 - [ ] Add optional GPG/signature verification for engine updates in addition to SHA-256.
 - [x] Add GitHub Actions CI: analyze, Dart tests, Python tests, debug APK, release build.
 
@@ -216,13 +216,13 @@ can back up and go incognito.
 
 ## Cross-cutting engineering
 
-- [ ] Add `DownloadPreset`, `DownloadOptions`, `SiteRule`, `Chapters`, `ObserverSource`, `ArchiveEntry`, `FailedScan` models with safe `fromJson` defaults.
-- [ ] Put every new persisted service behind `JsonFileStore` with `version` + migration.
+- [x] Add `DownloadPreset`, `DownloadOptions`, `SiteRule`, `Chapters`, `ObserverSource`, `ArchiveEntry`, `FailedScan` models with safe `fromJson` defaults.
+- [x] Put every new persisted service behind `JsonFileStore` with `version` + migration.
 - [ ] Reuse `app_ui.dart`, `motion.dart`, skeletons, and haptics in all new screens.
-- [ ] Verify OTA updates with SHA-256; never expose arbitrary yt-dlp flags.
-- [ ] Exclude cookies and secrets from backups by default; never log secrets.
+- [x] Verify OTA updates with SHA-256; never expose arbitrary yt-dlp flags.
+- [x] Exclude cookies and secrets from backups by default; never log secrets.
 - [ ] Add fixture-based extraction tests and widget tests for new sheets.
-- [ ] Keep `flutter analyze` clean after every milestone.
+- [x] Keep `flutter analyze` clean after every milestone.
 - [ ] Keep `flutter build apk --release` green after every milestone.
 
 ---

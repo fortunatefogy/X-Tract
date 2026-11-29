@@ -19,6 +19,19 @@ String pathStem(String path) {
   return dot > 0 ? path.substring(0, dot) : path;
 }
 
+/// Returns a copy of [ids] with [id] moved [delta] positions, clamped to the
+/// list bounds. Unknown ids and no-op moves return the list unchanged.
+List<String> reorderQueue(List<String> ids, String id, int delta) {
+  final index = ids.indexOf(id);
+  if (index < 0) return List<String>.of(ids);
+  final target = (index + delta).clamp(0, ids.length - 1);
+  if (target == index) return List<String>.of(ids);
+  final next = List<String>.of(ids);
+  final moved = next.removeAt(index);
+  next.insert(target, moved);
+  return next;
+}
+
 Future<void> deleteQuietly(File file) async {
   try {
     if (await file.exists()) await file.delete();

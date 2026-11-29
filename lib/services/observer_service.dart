@@ -158,9 +158,7 @@ class ObserverService extends ChangeNotifier {
         );
       }
       final known = source.seenKeys.toSet();
-      final fresh = result.entries
-          .where((entry) => !known.contains(_key(entry)))
-          .toList(growable: false);
+      final fresh = unseen(result.entries, known);
       newItems = fresh.length;
       for (final entry in fresh) {
         try {
@@ -222,6 +220,26 @@ class ObserverService extends ChangeNotifier {
     return results;
   }
 
+  List<Map<String, dynamic>> exportBackup() =>
+      [for (final source in _sources) source.toJson()];
+
+  Future<int> importBackup(List<dynamic> raw) async {
+    final existing = _sources.map((source) => source.id).toSet();
+    final incoming = <ObserverSource>[
+      for (final item in raw.whereType<Map>())
+        ObserverSource.fromJson(Map<String, dynamic>.from(item)),
+    ].where((source) =>
+        source.id.isNotEmpty &&
+        source.url.isNotEmpty &&
+        !existing.contains(source.id));
+    final added = incoming.length;
+    if (added == 0) return 0;
+    _sources = [..._sources, ...incoming];
+    notifyListeners();
+    await _save();
+    return added;
+  }
+
   Future<void> _save() => _store.write({
         'version': 1,
         'sources': [for (final source in _sources) source.toJson()],
@@ -248,8 +266,18 @@ class ObserverService extends ChangeNotifier {
     }
   }
 
-  String _key(PlaylistEntry entry) =>
+  static String keyFor(PlaylistEntry entry) =>
       (entry.id?.isNotEmpty ?? false) ? entry.id! : entry.url;
+
+  static List<PlaylistEntry> unseen(
+    Iterable<PlaylistEntry> entries,
+    Set<String> seenKeys,
+  ) =>
+      entries
+          .where((entry) => !seenKeys.contains(keyFor(entry)))
+          .toList(growable: false);
+
+  String _key(PlaylistEntry entry) => keyFor(entry);
 
   String _hostOf(String url) => Uri.tryParse(url)?.host ?? url;
 

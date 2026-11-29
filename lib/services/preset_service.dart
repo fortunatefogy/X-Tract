@@ -82,6 +82,41 @@ class PresetService extends ChangeNotifier {
     await _save();
   }
 
+  Map<String, dynamic> exportBackup() => {
+        'active': _activeId,
+        'last': _lastOptions.toJson(),
+        'presets': [for (final preset in _presets) preset.toJson()],
+      };
+
+  Future<int> importBackup(Map<String, dynamic> raw) async {
+    var added = 0;
+    final incoming = <String, DownloadPreset>{};
+    for (final item in (raw['presets'] as List? ?? const []).whereType<Map>()) {
+      final preset = DownloadPreset.fromJson(Map<String, dynamic>.from(item));
+      if (preset.id.isEmpty) continue;
+      incoming[preset.id] = preset;
+    }
+    if (incoming.isNotEmpty) {
+      final existing = _presets.map((preset) => preset.id).toSet();
+      added = incoming.keys.where((id) => !existing.contains(id)).length;
+      _presets = <DownloadPreset>[
+        for (final preset in _presets) incoming.remove(preset.id) ?? preset,
+        ...incoming.values,
+      ];
+    }
+    final active = raw['active'] as String?;
+    if (active != null && _presets.any((preset) => preset.id == active)) {
+      _activeId = active;
+    }
+    final last = raw['last'];
+    if (last is Map) {
+      _lastOptions = DownloadOptions.fromJson(Map<String, dynamic>.from(last));
+    }
+    notifyListeners();
+    await _save();
+    return added;
+  }
+
   Future<void> _save() async {
     await _store.write({
       'version': 1,

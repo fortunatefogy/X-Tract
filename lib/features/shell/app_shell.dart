@@ -33,13 +33,62 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     ShellNavigation.instance.requestedTab.addListener(_handleRequestedTab);
+    SettingsService.instance.addListener(_handleSettingsChanged);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     ShellNavigation.instance.requestedTab.removeListener(_handleRequestedTab);
+    SettingsService.instance.removeListener(_handleSettingsChanged);
     super.dispose();
+  }
+
+  void _handleSettingsChanged() {
+    if (!mounted) return;
+    final visible = _tabs.map((tab) => tab.index).toSet();
+    if (visible.contains(_index)) return;
+    setState(() => _index = 0);
+    LibraryLockController.instance.setActive(false);
+  }
+
+  static const _allTabs = <_ShellTab>[
+    _ShellTab(
+      0,
+      HugeIcons.strokeRoundedHome01,
+      HugeIcons.strokeRoundedHome02,
+      'Home',
+    ),
+    _ShellTab(
+      1,
+      HugeIcons.strokeRoundedDownload02,
+      HugeIcons.strokeRoundedDownload01,
+      'Downloads',
+    ),
+    _ShellTab(
+      2,
+      HugeIcons.strokeRoundedFolder01,
+      HugeIcons.strokeRoundedFolder02,
+      'Library',
+    ),
+    _ShellTab(
+      3,
+      HugeIcons.strokeRoundedSettings01,
+      HugeIcons.strokeRoundedSettings02,
+      'Settings',
+    ),
+  ];
+
+  List<_ShellTab> get _tabs {
+    final settings = SettingsService.instance;
+    return [
+      for (final tab in _allTabs)
+        if (tab.index == 0 ||
+            (tab.index == 1 && settings.showDownloadsTab) ||
+            (tab.index == 2 && settings.showLibraryTab) ||
+            (tab.index == 3 && settings.showSettingsTab))
+          tab,
+    ];
   }
 
   @override
@@ -113,7 +162,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           children: [
             SafeArea(
               right: false,
-              child: CometSideBar(index: _index, onTap: _openTab),
+              child: _CometSideBar(
+                index: _index,
+                tabs: _tabs,
+                onTap: _openTab,
+              ),
             ),
             Expanded(child: body),
           ],
@@ -122,29 +175,31 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     return Scaffold(
       body: body,
-      bottomNavigationBar: CometBottomBar(
+      bottomNavigationBar: _CometBottomBar(
         index: _index,
+        tabs: _tabs,
         onTap: _openTab,
       ),
     );
   }
 }
 
-class CometBottomBar extends StatefulWidget {
-  const CometBottomBar({
-    super.key,
+class _CometBottomBar extends StatefulWidget {
+  const _CometBottomBar({
     required this.index,
+    required this.tabs,
     required this.onTap,
   });
 
   final int index;
+  final List<_ShellTab> tabs;
   final ValueChanged<int> onTap;
 
   @override
-  State<CometBottomBar> createState() => _CometBottomBarState();
+  State<_CometBottomBar> createState() => __CometBottomBarState();
 }
 
-class _CometBottomBarState extends State<CometBottomBar> {
+class __CometBottomBarState extends State<_CometBottomBar> {
   int _activeDownloads = -1;
 
   @override
@@ -166,24 +221,6 @@ class _CometBottomBarState extends State<CometBottomBar> {
     setState(() {});
   }
 
-  static const _items = <(List<List<dynamic>>, List<List<dynamic>>, String)>[
-    (HugeIcons.strokeRoundedHome01, HugeIcons.strokeRoundedHome02, 'Home'),
-    (
-      HugeIcons.strokeRoundedDownload02,
-      HugeIcons.strokeRoundedDownload01,
-      'Downloads'
-    ),
-    (
-      HugeIcons.strokeRoundedFolder01,
-      HugeIcons.strokeRoundedFolder02,
-      'Library'
-    ),
-    (
-      HugeIcons.strokeRoundedSettings01,
-      HugeIcons.strokeRoundedSettings02,
-      'Settings'
-    ),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -204,15 +241,15 @@ class _CometBottomBarState extends State<CometBottomBar> {
           ),
           child: Row(
             children: [
-              for (var i = 0; i < _items.length; i++)
+              for (final tab in widget.tabs)
                 Expanded(
                   child: _NavItem(
-                    icon: _items[i].$1,
-                    activeIcon: _items[i].$2,
-                    label: _items[i].$3,
-                    selected: widget.index == i,
-                    badge: i == 1 ? activeDownloads : 0,
-                    onTap: () => widget.onTap(i),
+                    icon: tab.icon,
+                    activeIcon: tab.activeIcon,
+                    label: tab.label,
+                    selected: widget.index == tab.index,
+                    badge: tab.index == 1 ? activeDownloads : 0,
+                    onTap: () => widget.onTap(tab.index),
                   ),
                 ),
             ],
@@ -223,21 +260,22 @@ class _CometBottomBarState extends State<CometBottomBar> {
   }
 }
 
-class CometSideBar extends StatefulWidget {
-  const CometSideBar({
-    super.key,
+class _CometSideBar extends StatefulWidget {
+  const _CometSideBar({
     required this.index,
+    required this.tabs,
     required this.onTap,
   });
 
   final int index;
+  final List<_ShellTab> tabs;
   final ValueChanged<int> onTap;
 
   @override
-  State<CometSideBar> createState() => _CometSideBarState();
+  State<_CometSideBar> createState() => __CometSideBarState();
 }
 
-class _CometSideBarState extends State<CometSideBar> {
+class __CometSideBarState extends State<_CometSideBar> {
   int _activeDownloads = -1;
 
   @override
@@ -259,24 +297,6 @@ class _CometSideBarState extends State<CometSideBar> {
     setState(() {});
   }
 
-  static const _items = <(List<List<dynamic>>, List<List<dynamic>>, String)>[
-    (HugeIcons.strokeRoundedHome01, HugeIcons.strokeRoundedHome02, 'Home'),
-    (
-      HugeIcons.strokeRoundedDownload02,
-      HugeIcons.strokeRoundedDownload01,
-      'Downloads'
-    ),
-    (
-      HugeIcons.strokeRoundedFolder01,
-      HugeIcons.strokeRoundedFolder02,
-      'Library'
-    ),
-    (
-      HugeIcons.strokeRoundedSettings01,
-      HugeIcons.strokeRoundedSettings02,
-      'Settings'
-    ),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -296,16 +316,16 @@ class _CometSideBarState extends State<CometSideBar> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            for (var i = 0; i < _items.length; i++)
+            for (final tab in widget.tabs)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: _NavItem(
-                  icon: _items[i].$1,
-                  activeIcon: _items[i].$2,
-                  label: _items[i].$3,
-                  selected: widget.index == i,
-                  badge: i == 1 ? activeDownloads : 0,
-                  onTap: () => widget.onTap(i),
+                  icon: tab.icon,
+                  activeIcon: tab.activeIcon,
+                  label: tab.label,
+                  selected: widget.index == tab.index,
+                  badge: tab.index == 1 ? activeDownloads : 0,
+                  onTap: () => widget.onTap(tab.index),
                 ),
               ),
           ],
@@ -406,4 +426,13 @@ class _NavItem extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ShellTab {
+  const _ShellTab(this.index, this.icon, this.activeIcon, this.label);
+
+  final int index;
+  final List<List<dynamic>> icon;
+  final List<List<dynamic>> activeIcon;
+  final String label;
 }

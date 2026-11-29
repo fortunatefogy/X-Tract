@@ -589,6 +589,8 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
                                 title = call.argument<String>("title")
                                     ?: "Media download",
                                 taskId = call.argument<String>("taskId"),
+                                uploader = call.argument<String>("uploader"),
+                                filePath = call.argument<String>("filePath"),
                             )
                             result.success(true)
                         }
@@ -911,7 +913,12 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
         manager.notify(notificationId(taskId), builder.build())
     }
 
-    private fun showDownloadComplete(title: String, taskId: String?) {
+    private fun showDownloadComplete(
+        title: String,
+        taskId: String?,
+        uploader: String?,
+        filePath: String?,
+    ) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = "linky_downloads"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -923,16 +930,53 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
                 ),
             )
         }
-        val notification = NotificationCompat.Builder(this, channelId)
+        val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("Download complete")
-            .setContentText(title)
+            .setContentText(if (uploader.isNullOrBlank()) title else "$title · $uploader")
             .setAutoCancel(true)
             .setContentIntent(downloadsPendingIntent())
-            .build()
+        if (!filePath.isNullOrBlank()) {
+            val file = File(filePath)
+            if (file.exists()) {
+                notificationThumbnail(filePath)?.let { builder.setLargeIcon(it) }
+                builder.addAction(
+                    android.R.drawable.ic_menu_share,
+                    "Share",
+                    shareFilePendingIntent(file, title.hashCode()),
+                )
+            }
+        }
         manager.notify(
             if (taskId.isNullOrBlank()) title.hashCode() else notificationId(taskId),
-            notification,
+            builder.build(),
+        )
+    }
+
+    private fun notificationThumbnail(path: String): Bitmap? {
+        return try {
+            val retriever = android.media.MediaMetadataRetriever()
+            retriever.setDataSource(path)
+            val frame = retriever.getFrameAtTime(1_000_000)
+            retriever.release()
+            frame
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun shareFilePendingIntent(file: File, requestCode: Int): PendingIntent {
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = contentResolver.getType(uri) ?: "*/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return PendingIntent.getActivity(
+            this,
+            requestCode,
+            Intent.createChooser(shareIntent, "Share download"),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
 

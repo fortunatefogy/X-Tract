@@ -455,6 +455,28 @@ class _VideoPlaybackScreenState extends State<VideoPlaybackScreen> {
     }
   }
 
+  Future<void> _shareThumbnail() async {
+    final path = await VideoThumbnailService.instance.thumbnailFor(
+      widget.file,
+      maxSize: 1920,
+    );
+    if (!mounted) return;
+    if (path == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not generate a thumbnail.')),
+      );
+      return;
+    }
+    try {
+      await DeviceMediaChannel().shareFile(path);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not share the thumbnail: $error')),
+      );
+    }
+  }
+
   Future<void> _extractAudioFromFile() async {
     final stem = widget.file.uri.pathSegments.last.replaceFirst(
       RegExp(r'\.[^.]+$'),
@@ -686,6 +708,11 @@ class _VideoPlaybackScreenState extends State<VideoPlaybackScreen> {
                 title: const Text('Save thumbnail'),
                 onTap: () => Navigator.of(context).pop('thumbnail'),
               ),
+              ListTile(
+                leading: const Icon(Icons.share_rounded),
+                title: const Text('Share thumbnail'),
+                onTap: () => Navigator.of(context).pop('shareThumbnail'),
+              ),
               if (!_isAudio)
                 ListTile(
                   leading: const Icon(Icons.audiotrack_rounded),
@@ -728,6 +755,8 @@ class _VideoPlaybackScreenState extends State<VideoPlaybackScreen> {
         await _exportSubtitles();
       case 'thumbnail':
         await _saveThumbnail();
+      case 'shareThumbnail':
+        await _shareThumbnail();
       case 'audio':
         await _extractAudioFromFile();
       case 'ringtone':
