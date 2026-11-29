@@ -1,9 +1,13 @@
 import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:file_selector/file_selector.dart';
 
 import '../../services/adblock_service.dart';
+import '../../services/backup_service.dart';
+import '../../services/download_archive_service.dart';
 import '../../services/download_service.dart';
+import '../../services/export_service.dart';
+import '../../services/preset_service.dart';
 import '../../services/proxy_service.dart';
 import '../../services/secure_dns_service.dart';
 import '../../services/settings_service.dart';
@@ -12,6 +16,11 @@ import '../../services/suggestions_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_ui.dart';
 import '../detection_logs/detection_logs_screen.dart';
+import 'cookies_screen.dart';
+import 'engine_screen.dart';
+import 'failed_scans_screen.dart';
+import 'observers_screen.dart';
+import 'site_rules_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -28,12 +37,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _settings.addListener(_refresh);
     AdBlockService.instance.addListener(_refresh);
+    PresetService.instance.addListener(_refresh);
   }
 
   @override
   void dispose() {
     _settings.removeListener(_refresh);
     AdBlockService.instance.removeListener(_refresh);
+    PresetService.instance.removeListener(_refresh);
     super.dispose();
   }
 
@@ -84,16 +95,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await _settings.setSecureDnsCustom(value);
   }
 
-  Future<void> _clearCookies() async {
-    final confirmed = await _confirmAction(
-      title: 'Clear browser cookies?',
-      message: 'You will be signed out of every site in the Comet browser.',
-      confirm: 'Clear cookies',
+  void _openCookies() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const CookiesScreen()),
     );
-    if (confirmed != true) return;
-    await CookieManager.instance().deleteAllCookies();
-    if (!mounted) return;
-    _toast('Browser cookies cleared.');
+  }
+
+  void _openObservers() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const ObserversScreen()),
+    );
+  }
+
+  Future<void> _editWebDavUrl() async {
+    final value = await _promptText(
+      title: 'WebDAV server URL',
+      hint: 'https://example.com/remote.php/dav/files/user/',
+      controller: TextEditingController(text: _settings.webDavUrl),
+      helper: 'Nexus/Nextcloud: use the WebDAV URL for your files.',
+    );
+    if (value != null) await _settings.setWebDavUrl(value);
+  }
+
+  Future<void> _editWebDavUsername() async {
+    final value = await _promptText(
+      title: 'WebDAV username',
+      hint: 'username',
+      controller: TextEditingController(text: _settings.webDavUsername),
+    );
+    if (value != null) await _settings.setWebDavUsername(value);
+  }
+
+  Future<void> _editWebDavPassword() async {
+    final value = await _promptText(
+      title: 'WebDAV password',
+      hint: 'App password',
+      controller: TextEditingController(text: _settings.webDavPassword),
+      helper: 'Stored only on this device and excluded from backups.',
+      obscure: true,
+    );
+    if (value != null) await _settings.setWebDavPassword(value);
+  }
+
+  Future<void> _editWebDavFolder() async {
+    final value = await _promptText(
+      title: 'Remote folder',
+      hint: 'Linky',
+      controller: TextEditingController(text: _settings.webDavFolder),
+      helper: 'Created inside the server URL. Subfolders are allowed.',
+    );
+    if (value != null) await _settings.setWebDavFolder(value);
   }
 
   Future<void> _editCustomHome() async {
@@ -133,6 +184,126 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _toast(opened
         ? 'Opening the downloads folder.'
         : 'No file manager could open the downloads folder.');
+  }
+
+  Future<void> _clearArchive() async {
+    final confirmed = await _confirmAction(
+      title: 'Clear download archive?',
+      message:
+          'Links and file hashes will be forgotten, so previously downloaded media can be queued again.',
+      confirm: 'Clear',
+    );
+    if (confirmed != true) return;
+    await DownloadArchiveService.instance.clear();
+    if (!mounted) return;
+    _toast('Download archive cleared.');
+  }
+
+  Future<void> _pickPreset() async {
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Active download preset'),
+        children: [
+          for (final preset in PresetService.instance.presets)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(preset.id),
+              child: Row(
+                children: [
+                  Expanded(child: Text(preset.name)),
+                  if (PresetService.instance.activeId == preset.id)
+                    const Icon(Icons.check_rounded),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (selected != null) await PresetService.instance.setActive(selected);
+  }
+
+  void _openEngine() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const EngineScreen()),
+    );
+  }
+
+  Future<void> _exportBackup() async {
+    try {
+      final data = await BackupService.instance.buildBackup();
+      final now = DateTime.now();
+      final stamp = '${now.year}'
+          '${now.month.toString().padLeft(2, '0')}'
+          '${now.day.toString().padLeft(2, '0')}';
+      final saved = await ExportService.instance.saveText(
+        name: 'linky-backup-$stamp.json',
+        text: data,
+      );
+      if (!mounted) return;
+      _toast(
+        saved == null
+            ? 'Could not save the backup.'
+            : 'Backup saved to $saved.',
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _toast('Could not export the backup: $error');
+    }
+  }
+
+  Future<void> _importBackup() async {
+    final confirmed = await _confirmAction(
+      title: 'Restore a backup?',
+      message: 'Settings, history, bookmarks, folders and queued downloads '
+          'will be merged into this install.',
+      confirm: 'Restore',
+    );
+    if (confirmed != true) return;
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(label: 'JSON backup', extensions: ['json']),
+        ],
+      );
+      if (file == null) return;
+      final raw = await file.readAsString();
+      final result = await BackupService.instance.restoreBackup(raw);
+      if (!mounted) return;
+      _toast(
+        'Restored ${result.total} item(s): '
+        '${result.history} history, ${result.bookmarks} bookmarks, '
+        '${result.folders} folders, ${result.queued} queued.',
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _toast('Could not restore the backup: $error');
+    }
+  }
+
+  Future<void> _clearTemporaryFiles() async {
+    try {
+      final bytes = await StorageService.instance.temporaryBytes();
+      if (bytes == 0) {
+        _toast('No temporary files to clear.');
+        return;
+      }
+      final mb = (bytes / (1024 * 1024)).toStringAsFixed(1);
+      final confirmed = await _confirmAction(
+        title: 'Clear temporary files?',
+        message: 'About $mb MB of caches, partial downloads and leftover '
+            'work files will be deleted. Saved media is untouched.',
+        confirm: 'Clear $mb MB',
+      );
+      if (confirmed != true) return;
+      final freed = await StorageService.instance.clearTemporaryFiles();
+      if (!mounted) return;
+      _toast(
+        'Freed ${(freed / (1024 * 1024)).toStringAsFixed(1)} MB.',
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _toast('Could not clear temporary files: $error');
+    }
   }
 
   Future<void> _moveDownloads() async {
@@ -264,6 +435,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required TextEditingController controller,
     String? helper,
     String confirm = 'Save',
+    bool obscure = false,
   }) async {
     final value = await showDialog<String>(
       context: context,
@@ -271,7 +443,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: Text(title),
         content: TextField(
           controller: controller,
-          keyboardType: TextInputType.url,
+          keyboardType:
+              obscure ? TextInputType.visiblePassword : TextInputType.url,
+          obscureText: obscure,
           autofocus: true,
           decoration: InputDecoration(
             hintText: hint,
@@ -361,6 +535,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ],
                   ),
                 ),
+                _SwitchRow(
+                  title: 'Match system accent',
+                  subtitle:
+                      'Use the closest accent to Android’s system color (12+)',
+                  value: _settings.matchSystemAccent,
+                  onChanged: _settings.setMatchSystemAccent,
+                ),
               ],
             ),
             _Group(
@@ -443,6 +624,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: _settings.setBlockPopups,
                 ),
                 _SwitchRow(
+                  title: 'Offer copied links',
+                  subtitle: 'Show a Download banner when a link is copied',
+                  value: _settings.clipboardPrompt,
+                  onChanged: _settings.setClipboardPrompt,
+                ),
+                _SwitchRow(
                   title: 'Desktop mode for new tabs',
                   subtitle: 'Request full websites with a desktop viewport',
                   value: _settings.desktopMode,
@@ -453,6 +640,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _Group(
               title: 'Downloads',
               children: [
+                _TapRow(
+                  title: 'Active preset',
+                  subtitle: PresetService.instance.active.name,
+                  onTap: _pickPreset,
+                ),
+                _TapRow(
+                  title: 'Site rules',
+                  subtitle: 'Per-site media filters and folders',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const SiteRulesScreen(),
+                    ),
+                  ),
+                ),
                 _DropdownRow<String>(
                   title: 'Save location',
                   subtitle: 'Where completed files are saved',
@@ -510,6 +711,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     if (value != null) _settings.setDownloadThreadCount(value);
                   },
                 ),
+                _DropdownRow<String>(
+                  title: 'Auto folders',
+                  subtitle: 'Organise new files by site and/or type',
+                  value: _settings.autoFolderMode,
+                  items: const [
+                    DropdownMenuItem(value: 'off', child: Text('Off')),
+                    DropdownMenuItem(value: 'site', child: Text('Site')),
+                    DropdownMenuItem(value: 'type', child: Text('Type')),
+                    DropdownMenuItem(
+                      value: 'site-type',
+                      child: Text('Site / type'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) _settings.setAutoFolderMode(value);
+                  },
+                ),
+                _DropdownRow<String>(
+                  title: 'Format sorting',
+                  subtitle: 'Default order for quality options',
+                  value: _settings.formatSort,
+                  items: const [
+                    DropdownMenuItem(value: 'quality', child: Text('Quality')),
+                    DropdownMenuItem(value: 'size', child: Text('Size')),
+                    DropdownMenuItem(value: 'title', child: Text('Title')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) _settings.setFormatSort(value);
+                  },
+                ),
                 _SwitchRow(
                   title: 'Copy to public Downloads',
                   subtitle: 'Also place a copy in the system Downloads folder',
@@ -522,9 +753,96 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onTap: _openDownloadsFolder,
                 ),
                 _TapRow(
+                  title: 'Clear temporary files',
+                  subtitle: 'Remove caches, partial downloads and leftovers',
+                  onTap: _clearTemporaryFiles,
+                ),
+                _TapRow(
                   title: 'Move existing downloads',
                   subtitle: 'Move saved files to the current location',
                   onTap: _moveDownloads,
+                ),
+              ],
+            ),
+            _Group(
+              title: 'Extractor engine',
+              children: [
+                _TapRow(
+                  title: 'Engine status',
+                  subtitle: 'yt-dlp, EJS and QuickJS versions',
+                  onTap: _openEngine,
+                ),
+                _DropdownRow<String>(
+                  title: 'Update channel',
+                  subtitle: 'Stable is safer; nightly gets fixes sooner',
+                  value: _settings.engineChannel,
+                  items: const [
+                    DropdownMenuItem(value: 'stable', child: Text('Stable')),
+                    DropdownMenuItem(value: 'nightly', child: Text('Nightly')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) _settings.setEngineChannel(value);
+                  },
+                ),
+                _DropdownRow<String>(
+                  title: 'Auto-check for updates',
+                  subtitle: 'Check for a newer engine in the background',
+                  value: _settings.engineAutoCheck,
+                  items: const [
+                    DropdownMenuItem(value: 'off', child: Text('Off')),
+                    DropdownMenuItem(value: 'daily', child: Text('Daily')),
+                    DropdownMenuItem(value: 'weekly', child: Text('Weekly')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) _settings.setEngineAutoCheck(value);
+                  },
+                ),
+              ],
+            ),
+            _Group(
+              title: 'Automation',
+              children: [
+                _TapRow(
+                  title: 'Observers',
+                  subtitle: 'Auto-download new playlist and channel items',
+                  onTap: _openObservers,
+                ),
+              ],
+            ),
+            _Group(
+              title: 'Cloud upload',
+              children: [
+                _SwitchRow(
+                  title: 'Upload completed downloads',
+                  subtitle:
+                      'Send finished files to a WebDAV or Nextcloud server',
+                  value: _settings.webDavEnabled,
+                  onChanged: _settings.setWebDavEnabled,
+                ),
+                _TapRow(
+                  title: 'Server URL',
+                  subtitle: _settings.webDavUrl.isEmpty
+                      ? 'Not set'
+                      : _settings.webDavUrl,
+                  onTap: _editWebDavUrl,
+                ),
+                _TapRow(
+                  title: 'Username',
+                  subtitle: _settings.webDavUsername.isEmpty
+                      ? 'Not set'
+                      : _settings.webDavUsername,
+                  onTap: _editWebDavUsername,
+                ),
+                _TapRow(
+                  title: 'Password',
+                  subtitle:
+                      _settings.webDavPassword.isEmpty ? 'Not set' : '••••••••',
+                  onTap: _editWebDavPassword,
+                ),
+                _TapRow(
+                  title: 'Remote folder',
+                  subtitle: _settings.webDavFolder,
+                  onTap: _editWebDavFolder,
                 ),
               ],
             ),
@@ -542,6 +860,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: 'Move the MP4 index to the start',
                   value: _settings.fastStartDownloads,
                   onChanged: _settings.setFastStartDownloads,
+                ),
+                _SwitchRow(
+                  title: 'SponsorBlock skip in player',
+                  subtitle: 'Skip sponsor, intro and outro segments',
+                  value: _settings.sponsorBlockEnabled,
+                  onChanged: _settings.setSponsorBlockEnabled,
+                ),
+                _SwitchRow(
+                  title: 'Embed audio tags and cover art',
+                  subtitle:
+                      'Write title, uploader and artwork into audio files',
+                  value: _settings.embedMediaTags,
+                  onChanged: _settings.setEmbedMediaTags,
                 ),
                 _SwitchRow(
                   title: 'Repair FLV and stream containers',
@@ -602,6 +933,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       .toList(growable: false),
                   onChanged: (value) {
                     if (value != null) _settings.setMinMediaSizeBytes(value);
+                  },
+                ),
+                _DropdownRow<int>(
+                  title: 'Gallery minimum resolution',
+                  subtitle: 'Skip gallery images below this short edge',
+                  value: _settings.galleryMinShortSide,
+                  items: const [0, 480, 720, 1080, 1440]
+                      .map((pixels) => DropdownMenuItem<int>(
+                            value: pixels,
+                            child: Text(
+                              pixels == 0 ? 'Off' : '${pixels}px',
+                            ),
+                          ))
+                      .toList(growable: false),
+                  onChanged: (value) {
+                    if (value != null) {
+                      _settings.setGalleryMinShortSide(value);
+                    }
+                  },
+                ),
+                _DropdownRow<int>(
+                  title: 'Gallery image cap',
+                  subtitle: 'Limit how many images one scan can return',
+                  value: _settings.galleryMaxItems,
+                  items: const [0, 25, 50, 100, 200]
+                      .map((count) => DropdownMenuItem<int>(
+                            value: count,
+                            child: Text(
+                              count == 0 ? 'Unlimited' : '$count images',
+                            ),
+                          ))
+                      .toList(growable: false),
+                  onChanged: (value) {
+                    if (value != null) _settings.setGalleryMaxItems(value);
                   },
                 ),
               ],
@@ -776,12 +1141,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             _Group(
-              title: 'Privacy',
+              title: 'Backup',
               children: [
                 _TapRow(
-                  title: 'Clear browser cookies',
-                  subtitle: 'Logs you out of sites in the in-app browser',
-                  onTap: _clearCookies,
+                  title: 'Export backup',
+                  subtitle: 'Save settings, history, bookmarks and queue',
+                  onTap: _exportBackup,
+                ),
+                _TapRow(
+                  title: 'Restore backup',
+                  subtitle: 'Merge a Linky backup from a file',
+                  onTap: _importBackup,
+                ),
+              ],
+            ),
+            _Group(
+              title: 'Privacy',
+              children: [
+                _SwitchRow(
+                  title: 'Incognito mode',
+                  subtitle:
+                      'Stop saving history, browser sessions, detection logs and playback positions',
+                  value: _settings.incognito,
+                  onChanged: _settings.setIncognito,
+                ),
+                _TapRow(
+                  title: 'Clear download archive',
+                  subtitle:
+                      'Allow previously downloaded media to be queued again',
+                  onTap: _clearArchive,
+                ),
+                _TapRow(
+                  title: 'Cookies',
+                  subtitle: 'View, export or clear site sign-ins',
+                  onTap: _openCookies,
+                ),
+                _TapRow(
+                  title: 'Failed links',
+                  subtitle: 'Retry pages that could not be scanned',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const FailedScansScreen(),
+                    ),
+                  ),
                 ),
                 _TapRow(
                   title: 'Detection logs',
@@ -888,8 +1290,10 @@ class _TapRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            HugeIcon(icon: HugeIcons.strokeRoundedArrowRight01,
-                size: 20, color: palette.mutedForeground),
+            HugeIcon(
+                icon: HugeIcons.strokeRoundedArrowRight01,
+                size: 20,
+                color: palette.mutedForeground),
           ],
         ),
       ),
@@ -996,8 +1400,8 @@ class _AdBlockListRow extends StatelessWidget {
           IconButton(
             tooltip: 'Remove list',
             onPressed: onDelete,
-            icon: HugeIcon(icon: 
-              HugeIcons.strokeRoundedCancel01,
+            icon: HugeIcon(
+              icon: HugeIcons.strokeRoundedCancel01,
               size: 18,
               color: palette.mutedForeground,
             ),
@@ -1051,8 +1455,10 @@ class _DropdownRow<T> extends StatelessWidget {
                 value: value,
                 isDense: true,
                 borderRadius: BorderRadius.circular(AppRadius.inner),
-                icon: HugeIcon(icon: HugeIcons.strokeRoundedArrowDown01,
-                    size: 18, color: palette.mutedForeground),
+                icon: HugeIcon(
+                    icon: HugeIcons.strokeRoundedArrowDown01,
+                    size: 18,
+                    color: palette.mutedForeground),
                 style: AppText.body(13, color: palette.foreground),
                 items: items,
                 onChanged: onChanged,
@@ -1109,20 +1515,24 @@ class _ProxyRow extends StatelessWidget {
             tooltip: 'Move up',
             visualDensity: VisualDensity.compact,
             onPressed: index == 0 ? null : onUp,
-            icon: const HugeIcon(icon: HugeIcons.strokeRoundedArrowUp01, size: 20),
+            icon: const HugeIcon(
+                icon: HugeIcons.strokeRoundedArrowUp01, size: 20),
           ),
           IconButton(
             tooltip: 'Move down',
             visualDensity: VisualDensity.compact,
             onPressed: index == count - 1 ? null : onDown,
-            icon: const HugeIcon(icon: HugeIcons.strokeRoundedArrowDown01, size: 20),
+            icon: const HugeIcon(
+                icon: HugeIcons.strokeRoundedArrowDown01, size: 20),
           ),
           IconButton(
             tooltip: 'Remove',
             visualDensity: VisualDensity.compact,
             onPressed: onRemove,
-            icon:
-                HugeIcon(icon: HugeIcons.strokeRoundedCancel01, size: 18, color: palette.destructive),
+            icon: HugeIcon(
+                icon: HugeIcons.strokeRoundedCancel01,
+                size: 18,
+                color: palette.destructive),
           ),
         ],
       ),
@@ -1166,8 +1576,10 @@ class _AccentSwatch extends StatelessWidget {
               ),
             ),
             child: selected
-                ? const HugeIcon(icon: HugeIcons.strokeRoundedTick02,
-                    size: 18, color: AppColors.white)
+                ? const HugeIcon(
+                    icon: HugeIcons.strokeRoundedTick02,
+                    size: 18,
+                    color: AppColors.white)
                 : null,
           ),
           const SizedBox(height: 6),
@@ -1184,3 +1596,4 @@ class _AccentSwatch extends StatelessWidget {
     );
   }
 }
+

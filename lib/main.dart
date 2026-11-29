@@ -6,11 +6,17 @@ import 'app.dart';
 import 'services/adblock_service.dart';
 import 'services/bookmarks_service.dart';
 import 'services/browser_session_service.dart';
+import 'services/download_archive_service.dart';
 import 'services/download_service.dart';
+import 'services/engine_update_service.dart';
+import 'services/failed_scan_service.dart';
 import 'services/history_service.dart';
+import 'services/observer_service.dart';
+import 'services/preset_service.dart';
 import 'services/playback_position_service.dart';
 import 'services/proxy_service.dart';
 import 'services/settings_service.dart';
+import 'services/site_rules_service.dart';
 import 'services/storage_service.dart';
 import 'services/suggestions_service.dart';
 
@@ -53,11 +59,18 @@ Future<void> _initRemaining() async {
   await Future.wait<void>([
     HistoryService.instance.init().catchError((_) {}),
     BookmarksService.instance.init().catchError((_) {}),
+    PresetService.instance.init().catchError((_) {}),
+    SiteRulesService.instance.init().catchError((_) {}),
+    FailedScanService.instance.init().catchError((_) {}),
     BrowserSessionService.instance.load().catchError((_) {}),
     SuggestionsService.instance.init().catchError((_) {}),
     AdBlockService.instance.init().catchError((_) {}),
     ProxyService.instance.applyWebView().catchError((_) {}),
     PlaybackPositionService.instance.init().catchError((_) {}),
+    DownloadArchiveService.instance.init().catchError((_) {}),
     DownloadService.instance.init().catchError((_) {}),
+    ObserverService.instance.init().catchError((_) {}),
   ]);
+  unawaited(EngineUpdateService.instance.maybeAutoCheck());
+  unawaited(ObserverService.instance.checkAll(onlyDue: true));
 }

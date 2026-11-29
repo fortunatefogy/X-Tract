@@ -72,7 +72,12 @@ chaquopy {
     defaultConfig {
         version = "3.11"
         pip {
+            // yt-dlp-ejs supplies the challenge-solver scripts used together
+            // with the QuickJS runtime for YouTube.
             install("yt-dlp")
+            install("yt-dlp-ejs")
+            install("mutagen")
+            install("gallery-dl")
         }
     }
 }
@@ -81,4 +86,7 @@ flutter { source = "../.." }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.media3:media3-transformer:1.5.1")
+    implementation("androidx.media3:media3-effect:1.5.1")
+    implementation("androidx.media3:media3-common:1.5.1")
 }

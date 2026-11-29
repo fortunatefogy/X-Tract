@@ -3,7 +3,6 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -547,7 +546,20 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     };
     collectRoots(document, 0);
     const all = selector => roots.flatMap(root => { try { return Array.from(root.querySelectorAll(selector)); } catch (_) { return []; } });
-    const addSrcset = (value, kind) => (value || '').split(',').forEach(part => add(part.trim().split(/\s+/)[0], kind));
+    const addSrcset = (value, kind) => {
+      let best = null;
+      let bestScore = -1;
+      String(value || '').split(',').forEach(part => {
+        const pieces = part.trim().split(/\s+/);
+        if (!pieces[0]) return;
+        let score = 1;
+        const descriptor = (pieces[1] || '').toLowerCase();
+        if (descriptor.endsWith('w')) score = parseFloat(descriptor) || 1;
+        else if (descriptor.endsWith('x')) score = (parseFloat(descriptor) || 1) * 1000;
+        if (score > bestScore) { bestScore = score; best = pieces[0]; }
+      });
+      if (best) add(best, kind);
+    };
     const hasPlayingVideo = all('video').some(media => !media.paused && !media.ended && media.readyState >= 2);
     const sizeByName = Object.create(null);
     try {
@@ -588,7 +600,17 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       const bytes = sizeOf(src);
       if (bytes) details.size = bytes;
       add(src, kind, details);
-      media.querySelectorAll('source,track').forEach(source => add(source.src, source.tagName === 'TRACK' ? 'subtitle' : kind));
+      const mediaKeys = ['src','data-src','data-video-src','data-hls','data-mp4','data-stream','data-url','data-video'];
+      mediaKeys.forEach(attr => {
+        const candidate = media.getAttribute(attr);
+        if (candidate) add(candidate, kind, details);
+      });
+      media.querySelectorAll('source,track').forEach(source => {
+        const sourceKind = source.tagName === 'TRACK' ? 'subtitle' : kind;
+        const candidate = source.src || source.getAttribute('data-src') || source.getAttribute('data-lazy-src');
+        if (candidate) add(candidate, sourceKind);
+        addSrcset(source.srcset, sourceKind);
+      });
     });
     all('img,picture source').forEach(el => {
       try {
@@ -607,36 +629,74 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
           }
         }
       } catch (_) {}
-      const src = el.currentSrc || el.src || el.dataset.src || el.dataset.lazySrc || el.dataset.original || el.dataset.originalSrc || el.dataset.actualsrc || el.dataset.url || el.dataset.echo;
-      const details = {title: el.title || '', alt: el.alt || '', width: Number(el.naturalWidth || el.width) || null, height: Number(el.naturalHeight || el.height) || null, foundIn: el.srcset ? 'srcset' : el.dataset.src || el.dataset.lazySrc || el.dataset.original ? 'lazy image' : 'img'};
+      const srcKeys = ['data-src','data-lazy-src','data-original','data-original-src','data-actualsrc','data-url','data-echo','data-image','data-full','data-large','data-bg','data-background','data-background-image','data-bg-src'];
+      const src = el.currentSrc || el.src || srcKeys.map(key => el.getAttribute(key)).find(Boolean);
+      const details = {title: el.title || '', alt: el.alt || '', width: Number(el.naturalWidth || el.width) || null, height: Number(el.naturalHeight || el.height) || null, foundIn: el.srcset ? 'srcset' : srcKeys.some(key => el.getAttribute(key)) ? 'lazy image' : 'img'};
       const imgBytes = sizeOf(src);
       if (imgBytes) details.size = imgBytes;
       add(src, 'image', details);
-      addSrcset(el.srcset || el.dataset.srcset || el.dataset.lazySrcset, 'image');
+      addSrcset(el.srcset || el.getAttribute('data-srcset') || el.getAttribute('data-lazy-srcset') || el.getAttribute('data-original-srcset'), 'image');
     });
     all('iframe').forEach(el => add(el.src, 'embed'));
     all('a[href],link[href]').forEach(el => add(el.href, 'link'));
-    all('meta[property^="og:"],meta[name^="twitter:"]').forEach(el => {
-      const prop = el.getAttribute('property') || el.name || '';
+    all('meta[property^="og:"],meta[name^="twitter:"],meta[itemprop]').forEach(el => {
+      const prop = el.getAttribute('property') || el.getAttribute('name') || el.getAttribute('itemprop') || '';
       if (hasPlayingVideo && /image/i.test(prop)) return;
+      if (/^(contenturl|thumbnailurl|embedurl)$/i.test(prop)) {
+        add(el.content, /thumbnail/i.test(prop) ? 'image' : /embed/i.test(prop) ? 'embed' : 'video');
+        return;
+      }
       if (/image|video|audio|player/i.test(prop)) add(el.content, /image/i.test(prop) ? 'image' : /audio/i.test(prop) ? 'audio' : /video|player/i.test(prop) ? 'video' : 'metadata');
     });
     all('[style*="url("]').forEach(el => {
       const css = el.getAttribute('style') || '';
       for (const match of css.matchAll(/url\(["']?([^"')]+)["']?\)/gi)) add(match[1], 'image');
     });
+    try {
+      let ruleBudget = 600;
+      for (const sheet of Array.from(document.styleSheets)) {
+        let rules = null;
+        try { rules = sheet.cssRules; } catch (_) { continue; }
+        if (!rules) continue;
+        for (const rule of Array.from(rules)) {
+          if (ruleBudget-- <= 0) break;
+          const style = rule.style;
+          if (!style) continue;
+          const css = String(style.backgroundImage || style.background || style.content || '');
+          if (!css || css === 'none') continue;
+          for (const match of css.matchAll(/url\(["']?([^"')]+)["']?\)/gi)) add(match[1], 'image');
+        }
+      }
+    } catch (_) {}
     all('script[type="application/ld+json"]').forEach(script => {
       try {
-        const walk = value => {
+        const walk = (value, inheritedType) => {
           if (!value) return;
-          if (Array.isArray(value)) return value.forEach(walk);
+          if (Array.isArray(value)) return value.forEach(entry => walk(entry, inheritedType));
           if (typeof value !== 'object') return;
+          const rawType = value['@type'] || inheritedType || '';
+          const nodeType = Array.isArray(rawType) ? rawType.join(' ').toLowerCase() : String(rawType).toLowerCase();
           for (const [key, child] of Object.entries(value)) {
-            if (/contentUrl|thumbnailUrl|embedUrl|(^|:)image|(^|:)video|(^|:)audio/i.test(key) && typeof child === 'string') add(child, /image/i.test(key) ? 'image' : /embed/i.test(key) ? 'embed' : 'metadata');
-            else walk(child);
+            const name = key.toLowerCase();
+            if (typeof child === 'string') {
+              let kind = null;
+              if (/thumbnail|image|logo/.test(name)) kind = 'image';
+              else if (/embedurl/.test(name)) kind = 'embed';
+              else if (name === 'video') kind = 'video';
+              else if (name === 'audio') kind = 'audio';
+              else if (/contenturl|^url$/.test(name)) {
+                kind = nodeType.includes('image') ? 'image'
+                  : nodeType.includes('audio') ? 'audio'
+                  : nodeType.includes('video') ? 'video'
+                  : /\.(jpe?g|png|gif|webp|avif|heic)(\?|$)/i.test(child) ? 'image' : 'video';
+              }
+              if (kind) add(child, kind);
+            } else if (child && typeof child === 'object') {
+              walk(child, nodeType);
+            }
           }
         };
-        walk(JSON.parse(script.textContent || 'null'));
+        walk(JSON.parse(script.textContent || 'null'), '');
       } catch (_) {}
     });
     try {
@@ -713,7 +773,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     try {
       document.querySelectorAll('video,audio,img').forEach(el => {
         if (el.tagName === 'IMG') {
-          const src = el.currentSrc || el.src || el.dataset.src;
+          const src = el.currentSrc || el.src || ['data-src','data-lazy-src','data-original','data-url','data-echo','data-image','data-full','data-large','data-bg','data-background','data-bg-src'].map(key => el.getAttribute(key)).find(Boolean);
           if (window.__linkyFilterJunk !== false) {
             const w = Number(el.naturalWidth || el.width) || 0;
             const h = Number(el.naturalHeight || el.height) || 0;
@@ -734,7 +794,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
           });
         } else {
           const kind = el.tagName.toLowerCase();
-          const src = el.currentSrc || el.src;
+          const src = el.currentSrc || el.src || ['data-src','data-video-src','data-hls','data-mp4','data-stream','data-url','data-video'].map(key => el.getAttribute(key)).find(Boolean);
           if (kind === 'video') {
             const vw = Number(el.videoWidth) || undefined;
             const vh = Number(el.videoHeight) || undefined;
@@ -755,9 +815,13 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     } catch (_) {}
     try {
       performance.getEntriesByType('resource').forEach(entry => {
-        if (/\.(mp4|m4v|webm|mov|m3u8|mpd|m4s|ts|mp3|m4a|aac|ogg|opus|wav|flac)(?:$|[?#])/i.test(entry.name)) {
+        const kind = /\.(mp4|m4v|webm|mov|m3u8|mpd|m4s|ts|ism)(?:$|[?#])/i.test(entry.name) ? 'video'
+          : /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac)(?:$|[?#])/i.test(entry.name) ? 'audio'
+          : /\.(jpe?g|png|webp|gif|avif|heic)(?:$|[?#])/i.test(entry.name) ? 'image'
+          : null;
+        if (kind) {
           const bytes = Math.round(entry.encodedBodySize || entry.transferSize || 0);
-          add(entry.name, 'video', {foundIn: 'resource', size: bytes > 0 ? bytes : undefined});
+          add(entry.name, kind, {foundIn: 'resource', size: bytes > 0 ? bytes : undefined});
         }
       });
     } catch (_) {}
@@ -1103,8 +1167,9 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       int? height,
       int? size,
       String? foundIn}) {
-    if (!mounted || rawUrl == null || rawUrl.isEmpty || rawUrl.length > 8192)
+    if (!mounted || rawUrl == null || rawUrl.isEmpty || rawUrl.length > 8192) {
       return;
+    }
     final uri = Uri.tryParse(rawUrl);
     if (uri == null) return;
     if (ChallengeHosts.isChallenge(uri)) return;
@@ -1381,19 +1446,22 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       isPlaying: isPlaying,
       requestHeaders: requestHeaders,
     );
-    final lowerPath = uri.path.toLowerCase();
-    if (lowerPath.endsWith('.m3u8') ||
-        lowerPath.endsWith('.m3u') ||
-        lowerPath.endsWith('.mpd')) {
-      unawaited(_expandStreamVariants(tab, uri.toString(), requestHeaders));
+    if (extension == 'm3u8' || extension == 'm3u' || extension == 'mpd') {
+      unawaited(_expandStreamVariants(
+        tab,
+        uri.toString(),
+        requestHeaders,
+        format: extension == 'mpd' ? 'dash' : 'hls',
+      ));
     }
   }
 
   Future<void> _expandStreamVariants(
     _BrowserTab tab,
     String url,
-    Map<String, String> headers,
-  ) async {
+    Map<String, String> headers, {
+    String? format,
+  }) async {
     if (tab.expandedStreamUrls.length >= 25) return;
     if (!tab.expandedStreamUrls.add(url)) return;
     final generation = tab.generation;
@@ -1401,8 +1469,12 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     if (uri == null) return;
     final path = uri.path.toLowerCase();
     final title = tab.title.trim().isNotEmpty ? tab.title : uri.host;
+    final isHls = format == 'hls' ||
+        path.endsWith('.m3u8') ||
+        path.endsWith('.m3u');
+    final isDash = format == 'dash' || path.endsWith('.mpd');
     try {
-      if (path.endsWith('.m3u8') || path.endsWith('.m3u')) {
+      if (isHls) {
         final variants = await HlsDownloader(workers: 2)
             .listVariants(url: url, headers: headers);
         if (variants.length < 2) return;
@@ -1422,7 +1494,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
             requestHeaders: headers,
           );
         }
-      } else if (path.endsWith('.mpd')) {
+      } else if (isDash) {
         final representations = await DashDownloader(workers: 2)
             .listRepresentations(url: url, headers: headers);
         final videos = representations
@@ -1481,6 +1553,8 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       if (!mounted || !probe.found) return;
       if (probe.kind == 'video' && !settings.detectVideos) return;
       if (probe.kind == 'audio' && !settings.detectAudio) return;
+      if (probe.kind == 'image' && !settings.detectImages) return;
+      if (probe.kind == 'document' && !settings.detectDocuments) return;
       final fallbackTitle =
           uri.pathSegments.isEmpty || uri.pathSegments.last.isEmpty
               ? probe.kind
@@ -1488,6 +1562,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       final title = probe.kind == 'video'
           ? _streamTitle(tab, uri, fallback: fallbackTitle)
           : fallbackTitle;
+      final probeMime = (probe.mimeType ?? '').toLowerCase();
       _addCandidate(
         tab,
         url,
@@ -1497,6 +1572,11 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         foundIn: 'content-type probe',
         requestHeaders: headers,
       );
+      if (probe.kind == 'video' && probeMime.contains('mpegurl')) {
+        unawaited(_expandStreamVariants(tab, url, headers, format: 'hls'));
+      } else if (probe.kind == 'video' && probeMime.contains('dash+xml')) {
+        unawaited(_expandStreamVariants(tab, url, headers, format: 'dash'));
+      }
       if (probe.kind == 'video') _removeBlobCandidates(tab);
     } finally {
       tab.probingUrls.remove(url);
@@ -1866,10 +1946,12 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
 
   String? _securityHint(Uri uri) {
     final host = uri.host.toLowerCase();
-    if (uri.userInfo.isNotEmpty)
+    if (uri.userInfo.isNotEmpty) {
       return 'URL contains embedded login information · check source';
-    if (uri.scheme == 'http')
+    }
+    if (uri.scheme == 'http') {
       return 'Unencrypted HTTP · check source before downloading';
+    }
     if (host.startsWith('localhost') ||
         host.endsWith('.local') ||
         host == '::1' ||
@@ -1959,7 +2041,9 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       if (host == 'youtube.com' &&
           !(path.startsWith('/watch?') ||
               path.startsWith('/embed/') ||
-              path.startsWith('/v/'))) return null;
+              path.startsWith('/v/'))) {
+        return null;
+      }
       if (host == 'vimeo.com' && !_vimeoPath.hasMatch(path)) return null;
       if (host == 'dailymotion.com' && !_dailymotionPath.hasMatch(path)) {
         return null;
@@ -1970,11 +2054,15 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
               host == 'instagram.com' ||
               host == 'twitter.com' ||
               host == 'x.com') &&
-          !_socialVideoPath.hasMatch(path)) return null;
+          !_socialVideoPath.hasMatch(path)) {
+        return null;
+      }
       return 'video';
     }
     if (_platformAudioHosts.contains(host) || host.endsWith('.bandcamp.com')) {
-      if (host == 'spotify.com' && !_spotifyPath.hasMatch(path)) return null;
+      if (host == 'spotify.com' && !_spotifyPath.hasMatch(path)) {
+        return null;
+      }
       return 'audio';
     }
     if (host == 'docs.google.com' && !_googleDocsPath.hasMatch(path)) {
@@ -1987,9 +2075,13 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     if (host == 'scribd.com' && !_scribdPath.hasMatch(path)) return null;
     if (host == 'box.com' && !_boxPath.hasMatch(path)) return null;
     if (host.endsWith('.sharepoint.com') &&
-        !_sharepointPath.hasMatch(path)) return null;
+        !_sharepointPath.hasMatch(path)) {
+      return null;
+    }
     if (_platformDocumentHosts.contains(host) ||
-        host.endsWith('.sharepoint.com')) return 'document';
+        host.endsWith('.sharepoint.com')) {
+      return 'document';
+    }
     return null;
   }
 
@@ -3169,8 +3261,9 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
   Future<bool> _writeBlobChunk(_BrowserTab tab, String base64Chunk) async {
     try {
       final sink = tab.blobSink;
-      if (sink == null)
+      if (sink == null) {
         throw const FormatException('No video capture is active.');
+      }
       final bytes = base64Decode(base64Chunk);
       tab.blobBytesReceived += bytes.length;
       if (tab.blobBytesReceived > 512 * 1024 * 1024) {
@@ -4705,11 +4798,9 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     try {
       if (cookies) await CookieManager.instance().deleteAllCookies();
       if (cache) {
-        for (final tab in _tabs) {
-          try {
-            await tab.controller?.clearCache();
-          } catch (_) {}
-        }
+        try {
+          await InAppWebViewController.clearAllCache();
+        } catch (_) {}
       }
       if (siteData) await WebStorageManager.instance().deleteAllData();
       if (history) await HistoryService.instance.clear();

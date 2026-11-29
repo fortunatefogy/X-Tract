@@ -12,12 +12,17 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
+import android.media.RingtoneManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import android.provider.MediaStore
+import android.provider.Settings
 import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
@@ -57,6 +62,7 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
     private var pendingSharedText: String? = null
     private var pendingBrowserUrl: String? = null
     private var shareChannel: MethodChannel? = null
+    private val deepLinkHandler = Handler(Looper.getMainLooper())
     private var extractorChannel: MethodChannel? = null
     private val extractorExecutor = Executors.newSingleThreadExecutor()
     private val thumbnailExecutor = Executors.newFixedThreadPool(2)
@@ -88,6 +94,15 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
         thumbnailExecutor.shutdownNow()
         mediaExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun isOnWifi(): Boolean {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
     protected open fun announceMode() {
@@ -202,6 +217,73 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
                             result.success(true)
                         } catch (error: Exception) {
                             result.error("open_with_failed", error.message, null)
+                        }
+                    }
+                }
+                "setAsRingtone" -> {
+                    val path = call.argument<String>("path")
+                    if (path == null) {
+                        result.error("invalid_path", "A file path is required.", null)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                        !Settings.System.canWrite(this)
+                    ) {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                Uri.parse("package:$packageName"),
+                            ),
+                        )
+                        result.error(
+                            "write_settings",
+                            "Allow modifying system settings, then try again.",
+                            null,
+                        )
+                    } else {
+                        try {
+                            val source = File(path)
+                            if (!source.isFile) {
+                                throw IllegalArgumentException("The audio file does not exist.")
+                            }
+                            val kind = call.argument<String>("kind") ?: "ringtone"
+                            val mime =
+                                MimeTypeMap.getSingleton()
+                                    .getMimeTypeFromExtension(source.extension.lowercase())
+                                    ?: "audio/*"
+                            val values =
+                                ContentValues().apply {
+                                    put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
+                                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                        put(
+                                            MediaStore.MediaColumns.RELATIVE_PATH,
+                                            Environment.DIRECTORY_RINGTONES,
+                                        )
+                                    }
+                                }
+                            val collection =
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    MediaStore.Audio.Media.getContentUri(
+                                        MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                                    )
+                                } else {
+                                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                                }
+                            val uri =
+                                contentResolver.insert(collection, values)
+                                    ?: throw IllegalStateException("Could not add the audio file.")
+                            contentResolver.openOutputStream(uri)?.use { output ->
+                                source.inputStream().use { input -> input.copyTo(output) }
+                            }
+                            val type =
+                                when (kind) {
+                                    "alarm" -> RingtoneManager.TYPE_ALARM
+                                    "notification" -> RingtoneManager.TYPE_NOTIFICATION
+                                    else -> RingtoneManager.TYPE_RINGTONE
+                                }
+                            RingtoneManager.setActualDefaultRingtoneUri(this, type, uri)
+                            result.success(uri.toString())
+                        } catch (error: Exception) {
+                            result.error("ringtone_failed", error.message, null)
                         }
                     }
                 }
@@ -463,6 +545,17 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
                             }
                         }
                     }
+                    "getSystemAccent" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            try {
+                                result.success(getColor(android.R.color.system_accent1_500))
+                            } catch (error: Exception) {
+                                result.success(0)
+                            }
+                        } else {
+                            result.success(0)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -524,14 +617,32 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
         ExtractorProgress.channel = channel
         channel
             .setMethodCallHandler { call, result ->
+                if (call.method == "isOnWifi") {
+                    result.success(isOnWifi())
+                    return@setMethodCallHandler
+                }
+                val engineMethods = setOf(
+                    "engineInfo",
+                    "latestEngineVersion",
+                    "updateEngine",
+                    "rollbackEngine",
+                    "tagAudio",
+                )
                 if (call.method != "extractWithYtDlp" &&
-                    call.method != "downloadWithYtDlp") {
+                    call.method != "downloadWithYtDlp" &&
+                    call.method != "extractPlaylist" &&
+                    call.method !in engineMethods) {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
                 val url = call.argument<String>("url")
-                if (url.isNullOrBlank()) {
+                if (call.method !in engineMethods && url.isNullOrBlank()) {
                     result.error("invalid_url", "A media page URL is required.", null)
+                    return@setMethodCallHandler
+                }
+                val tagPath = call.argument<String>("path")
+                if (call.method == "tagAudio" && tagPath.isNullOrBlank()) {
+                    result.error("invalid_path", "An audio file path is required.", null)
                     return@setMethodCallHandler
                 }
                 val cookieText = call.argument<String>("cookieText") ?: ""
@@ -555,9 +666,31 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
                         if (!Python.isStarted()) {
                             Python.start(AndroidPlatform(applicationContext))
                         }
-                        val module = Python.getInstance().getModule("linky_ytdlp")
-                        val output = if (call.method == "downloadWithYtDlp") {
-                            module.callAttr(
+                        val module = Python.getInstance().getModule(
+                            if (call.method == "tagAudio") "linky_tags" else "linky_ytdlp",
+                        )
+                        val output = when (call.method) {
+                            "tagAudio" -> module.callAttr(
+                                "tag_audio",
+                                tagPath,
+                                call.argument<String>("metadata") ?: "",
+                            ).toString()
+                            "engineInfo" -> module.callAttr("engine_info").toString()
+                            "latestEngineVersion" -> module.callAttr(
+                                "latest_engine_version",
+                                call.argument<String>("channel") ?: "stable",
+                            ).toString()
+                            "updateEngine" -> module.callAttr(
+                                "update_engine",
+                                call.argument<String>("channel") ?: "stable",
+                            ).toString()
+                            "rollbackEngine" -> module.callAttr("rollback_engine").toString()
+                            "extractPlaylist" -> module.callAttr(
+                                "extract_playlist",
+                                url,
+                                cookieText,
+                            ).toString()
+                            "downloadWithYtDlp" -> module.callAttr(
                                 "download",
                                 url,
                                 formatId,
@@ -572,14 +705,22 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
                                 audioMimeType,
                                 taskId,
                             ).toString()
-                        } else {
-                            module.callAttr("extract", url, cookieText).toString()
+                            else -> module.callAttr("extract", url, cookieText).toString()
                         }
                         runOnUiThread { result.success(output) }
                     } catch (error: Exception) {
                         runOnUiThread {
+                            val code = when (call.method) {
+                                "downloadWithYtDlp" -> "download_failed"
+                                "engineInfo" -> "engine_info_failed"
+                                "tagAudio" -> "tag_failed"
+                                "latestEngineVersion" -> "engine_info_failed"
+                                "updateEngine" -> "engine_update_failed"
+                                "rollbackEngine" -> "engine_rollback_failed"
+                                else -> "extraction_failed"
+                            }
                             result.error(
-                                if (call.method == "downloadWithYtDlp") "download_failed" else "extraction_failed",
+                                code,
                                 error.message ?: "On-device yt-dlp request failed.",
                                 null,
                             )
@@ -587,10 +728,98 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
                     }
                 }
             }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "linky/media_editor",
+        ).setMethodCallHandler { call, result ->
+            val input = call.argument<String>("input")
+            val output = call.argument<String>("output")
+            if (input.isNullOrBlank()) {
+                result.error("invalid_input", "The source file is missing.", null)
+                return@setMethodCallHandler
+            }
+            mediaExecutor.execute {
+                try {
+                    val payload: Any? = when (call.method) {
+                        "trim" -> {
+                            val startMs = (call.argument<Number>("startMs"))?.toLong()
+                            val endMs = (call.argument<Number>("endMs"))?.toLong()
+                            if (output.isNullOrBlank() || startMs == null || endMs == null) {
+                                throw IllegalArgumentException("The trim range is missing.")
+                            }
+                            Media3Editor.trim(
+                                applicationContext,
+                                input,
+                                output,
+                                startMs,
+                                endMs,
+                            )
+                        }
+                        "crop" -> {
+                            if (output.isNullOrBlank()) {
+                                throw IllegalArgumentException("The crop output is missing.")
+                            }
+                            Media3Editor.crop(
+                                applicationContext,
+                                input,
+                                output,
+                                call.argument<Number>("left")?.toDouble() ?: 0.0,
+                                call.argument<Number>("right")?.toDouble() ?: 0.0,
+                                call.argument<Number>("top")?.toDouble() ?: 0.0,
+                                call.argument<Number>("bottom")?.toDouble() ?: 0.0,
+                            )
+                        }
+                        "split" -> {
+                            val directory = call.argument<String>("outputDirectory")
+                            val baseName = call.argument<String>("baseName") ?: "chapter"
+                            val raw = call.argument<List<Map<String, Any?>>>("segments")
+                                ?: throw IllegalArgumentException("No chapters were provided.")
+                            Media3Editor.splitByChapters(
+                                applicationContext,
+                                input,
+                                directory
+                                    ?: throw IllegalArgumentException("The output folder is missing."),
+                                baseName,
+                                raw,
+                            )
+                        }
+                        "multiCut" -> {
+                            if (output.isNullOrBlank()) {
+                                throw IllegalArgumentException("The output file is missing.")
+                            }
+                            val raw = call.argument<List<Map<String, Any?>>>("segments")
+                                ?: throw IllegalArgumentException("No cut ranges were provided.")
+                            Media3Editor.multiCut(
+                                applicationContext,
+                                input,
+                                output,
+                                raw,
+                            )
+                        }
+                        else -> {
+                            runOnUiThread { result.notImplemented() }
+                            return@execute
+                        }
+                    }
+                    runOnUiThread { result.success(payload) }
+                } catch (error: Exception) {
+                    runOnUiThread {
+                        result.error("editor_failed", error.message ?: "Editing failed.", null)
+                    }
+                }
+            }
+        }
         announceMode()
         if (supportsShare) {
             pendingSharedText?.let { shareChannel?.invokeMethod("sharedText", it) }
         } else {
+            pendingSharedText?.let { text ->
+                deepLinkHandler.postDelayed(
+                    { shareChannel?.invokeMethod("sharedText", text) },
+                    700,
+                )
+                pendingSharedText = null
+            }
             pendingBrowserUrl?.let { shareChannel?.invokeMethod("openBrowser", it) }
             pendingBrowserUrl = null
         }
@@ -603,6 +832,17 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
             pendingSharedText = sharedText(intent)
             announceMode()
             pendingSharedText?.let { shareChannel?.invokeMethod("sharedText", it) }
+            return
+        }
+        if (!supportsShare && intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "linky") {
+            val text = sharedText(intent)
+            announceMode()
+            if (!text.isNullOrBlank()) {
+                deepLinkHandler.postDelayed(
+                    { shareChannel?.invokeMethod("sharedText", text) },
+                    250,
+                )
+            }
             return
         }
         announceMode()
@@ -625,8 +865,13 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
     }
 
     private fun sharedText(intent: Intent?): String? {
+        val data = intent?.data
+        if (data?.scheme == "linky") {
+            val deepLink = data.getQueryParameter("url") ?: data.getQueryParameter("text")
+            if (!deepLink.isNullOrBlank()) return deepLink
+        }
         val text = intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        return text?.takeIf { it.isNotBlank() } ?: intent?.data?.toString()
+        return text?.takeIf { it.isNotBlank() } ?: data?.toString()
     }
 
     private fun showDownloadProgress(
@@ -923,3 +1168,6 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
         }
     }
 }
+
+
+

@@ -7,15 +7,98 @@ is required.
 """
 
 import base64
+import datetime
+import hashlib
 import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
 from html import unescape
 from urllib.parse import parse_qs, quote, urljoin, urlparse
+
+_ENGINE_FOLDER = "linky_engines"
+_ENGINE_POINTER = "active_engine.json"
+_ENGINE_PACKAGES = ("yt_dlp", "yt_dlp_ejs")
+
+
+def _app_files_dir():
+    override = os.environ.get("LINKY_FILES_DIR")
+    if override:
+        return override
+    try:
+        from java import jclass
+
+        context = jclass("com.chaquo.python.android.AndroidPlatform").getApplication()
+        return context.getFilesDir().getAbsolutePath()
+    except Exception:
+        return tempfile.gettempdir()
+
+
+def _engine_root():
+    override = os.environ.get("LINKY_ENGINE_ROOT")
+    if override:
+        return override
+    return os.path.join(_app_files_dir(), _ENGINE_FOLDER)
+
+
+def _read_engine_pointer(root=None):
+    root = root or _engine_root()
+    path = os.path.join(root, _ENGINE_POINTER)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _write_engine_pointer(pointer, root=None):
+    root = root or _engine_root()
+    os.makedirs(root, exist_ok=True)
+    path = os.path.join(root, _ENGINE_POINTER)
+    temporary = path + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(pointer, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
+
+def _activate_engine():
+    pointer = _read_engine_pointer()
+    if not pointer:
+        return None
+    activated = dict(pointer)
+    paths = []
+    for key in _ENGINE_PACKAGES:
+        value = pointer.get(key)
+        if not isinstance(value, str) or not value:
+            continue
+        full = value if os.path.isabs(value) else os.path.join(_engine_root(), value)
+        if os.path.isdir(full):
+            paths.append(full)
+    for path in reversed(paths):
+        if path in sys.path:
+            sys.path.remove(path)
+        sys.path.insert(0, path)
+    if paths:
+        for name in list(sys.modules):
+            if name == "yt_dlp" or name.startswith("yt_dlp."):
+                sys.modules.pop(name, None)
+            elif name == "yt_dlp_ejs" or name.startswith("yt_dlp_ejs."):
+                sys.modules.pop(name, None)
+    return activated if paths else None
+
+
+_ACTIVE_ENGINE = _activate_engine()
 
 from yt_dlp import YoutubeDL
 
@@ -35,6 +118,17 @@ _DIRECT_EXTENSIONS = {
     "opus",
     "wav",
     "flac",
+}
+
+# Formats that need a manifest downloader. Linky has native HLS/DASH
+# downloaders, so these are surfaced instead of being discarded.
+_MANIFEST_EXTENSIONS = {"m3u8", "m3u", "mpd"}
+_MANIFEST_PROTOCOLS = {
+    "m3u8",
+    "m3u8_native",
+    "dash",
+    "http_dash_segments",
+    "m3u8+http_dash_segments",
 }
 
 # Android can play these in ExoPlayer and MediaMuxer can write the container
@@ -76,6 +170,379 @@ def _is_direct_format(fmt):
     if not protocol:
         return True
     return protocol in ("http", "https")
+
+
+def _is_manifest_format(fmt):
+    extension = str(fmt.get("ext") or "").lower()
+    protocol = str(fmt.get("protocol") or "").lower()
+    return extension in _MANIFEST_EXTENSIONS or protocol in _MANIFEST_PROTOCOLS
+
+
+def _manifest_url(fmt, kind):
+    extension = str(fmt.get("ext") or "").lower()
+    protocol = str(fmt.get("protocol") or "").lower()
+    if extension in ("m3u8", "m3u") or protocol.startswith("m3u8"):
+        if kind == "audio":
+            # Audio renditions are their own media playlists.
+            return fmt.get("url") or fmt.get("manifest_url")
+        # Video: prefer the master playlist so the downloader can attach a
+        # separate audio rendition and select the requested height.
+        return fmt.get("manifest_url") or fmt.get("url")
+    # DASH: representations share one MPD; the downloader selects by format id.
+    return fmt.get("manifest_url") or fmt.get("url")
+
+
+def _manifest_mime(fmt):
+    extension = str(fmt.get("ext") or "").lower()
+    protocol = str(fmt.get("protocol") or "").lower()
+    if extension in ("m3u8", "m3u") or protocol.startswith("m3u8"):
+        return "application/vnd.apple.mpegurl"
+    return "application/dash+xml"
+
+
+def _quality_height(fmt):
+    height = _height_for(fmt)
+    if height is not None:
+        return height
+    note = str(fmt.get("format_note") or fmt.get("resolution") or "")
+    match = re.search(r"(\d{3,4})[pP]", note)
+    return int(match.group(1)) if match else None
+
+
+def _js_runtime_options():
+    """Locate a JavaScript runtime so yt-dlp can solve YouTube challenges.
+
+    QuickJS is bundled as ``libqjs.so`` in Android's native library directory
+    because Android 10+ forbids executing binaries extracted into app data.
+    """
+    candidates = []
+    for env_name in ("LINKY_QJS", "LINKY_JS_RUNTIME"):
+        value = os.environ.get(env_name)
+        if value:
+            candidates.append(value)
+    candidates.extend(
+        [
+            shutil.which("qjs"),
+            shutil.which("quickjs"),
+            "/system/bin/qjs",
+        ]
+    )
+    try:
+        from java import jclass
+
+        context = jclass("com.chaquo.python.android.AndroidPlatform").getApplication()
+        native_dir = context.getApplicationInfo().nativeLibraryDir
+        candidates.extend(
+            [
+                os.path.join(native_dir, "libqjs.so"),
+                os.path.join(native_dir, "qjs"),
+            ]
+        )
+    except Exception:
+        pass
+    for path in candidates:
+        if path and os.path.isfile(path) and os.access(path, os.X_OK):
+            return {"quickjs": {"path": path}}
+        if path and os.path.isfile(path):
+            return {"quickjs": {"path": path}}
+    return None
+
+
+def _cache_dir():
+    try:
+        path = os.path.join(tempfile.gettempdir(), "linky-ytdlp-cache")
+        os.makedirs(path, exist_ok=True)
+        return path
+    except Exception:
+        return None
+
+
+def _runtime_version(path):
+    if not path:
+        return None
+    try:
+        result = subprocess.run(
+            [path, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        text = (result.stdout or result.stderr or "").strip()
+        return text[:120] if text else None
+    except Exception:
+        return None
+
+
+def engine_info():
+    info = {
+        "yt_dlp": None,
+        "yt_dlp_ejs": None,
+        "qjs": None,
+        "qjs_path": None,
+        "active": "bundled",
+        "channel": "stable",
+        "pending_restart": False,
+    }
+    try:
+        import yt_dlp.version
+
+        info["yt_dlp"] = yt_dlp.version.__version__
+    except Exception:
+        pass
+    try:
+        import yt_dlp_ejs
+
+        version = getattr(yt_dlp_ejs, "version", None)
+        info["yt_dlp_ejs"] = str(version) if version is not None else "bundled"
+    except Exception:
+        info["yt_dlp_ejs"] = "bundled"
+    runtimes = _js_runtime_options()
+    if runtimes and "quickjs" in runtimes:
+        path = runtimes["quickjs"].get("path")
+        info["qjs_path"] = path
+        info["qjs"] = _runtime_version(path)
+    pointer = _read_engine_pointer()
+    if pointer:
+        if _ACTIVE_ENGINE:
+            info["active"] = "downloaded"
+        info["channel"] = pointer.get("channel") or "stable"
+        info["updated_at"] = pointer.get("updated_at")
+        info["pending_restart"] = (
+            pointer.get("yt_dlp_version") != info.get("yt_dlp")
+            or not _ACTIVE_ENGINE
+        )
+    return json.dumps(info)
+
+
+def _engine_failures_path():
+    return os.path.join(_engine_root(), "engine_failures.json")
+
+
+def _reset_engine_failures():
+    try:
+        os.remove(_engine_failures_path())
+    except OSError:
+        pass
+
+
+def _record_engine_failure():
+    if not _ACTIVE_ENGINE:
+        return False
+    count = 0
+    try:
+        with open(_engine_failures_path(), "r", encoding="utf-8") as handle:
+            count = int(json.load(handle).get("count") or 0)
+    except Exception:
+        count = 0
+    count += 1
+    if count >= 3:
+        rollback_engine()
+        _reset_engine_failures()
+        print("linky-ytdlp: rolled back after repeated failures", flush=True)
+        return True
+    try:
+        with open(_engine_failures_path(), "w", encoding="utf-8") as handle:
+            json.dump({"count": count}, handle)
+    except Exception:
+        pass
+    return False
+
+
+def latest_engine_version(channel="stable"):
+    channel = "nightly" if str(channel).lower() == "nightly" else "stable"
+    data = _pypi_json("yt-dlp")
+    return json.dumps(
+        {
+            "yt_dlp": _pick_release(data, channel),
+            "channel": channel,
+        }
+    )
+
+
+def _pypi_json(package):
+    url = f"https://pypi.org/pypi/{package}/json"
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "Linky Android"},
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.loads(response.read().decode("utf-8", "ignore"))
+
+
+def _version_key(value):
+    parts = []
+    for part in re.split(r"[.\-+]", str(value)):
+        if part.isdigit():
+            parts.append((0, int(part)))
+        elif part:
+            parts.append((1, part.lower()))
+    return tuple(parts)
+
+
+def _pick_release(data, channel):
+    releases = data.get("releases") or {}
+    versions = [version for version, files in releases.items() if files]
+    if channel == "nightly":
+        candidates = versions
+    else:
+        candidates = [
+            version
+            for version in versions
+            if re.fullmatch(r"\d{4}\.\d{1,2}\.\d{1,2}", version)
+        ]
+        if not candidates:
+            candidates = versions
+    if not candidates:
+        raise ValueError("The package index returned no releases.")
+    return max(candidates, key=_version_key)
+
+
+def _wheel_for(data, version):
+    files = (data.get("releases") or {}).get(version) or []
+    wheels = [
+        entry
+        for entry in files
+        if entry.get("packagetype") == "bdist_wheel"
+        and not entry.get("yanked")
+        and isinstance(entry.get("url"), str)
+    ]
+    wheels.sort(
+        key=lambda entry: (
+            not entry.get("filename", "").endswith("py3-none-any.whl"),
+            entry.get("filename", ""),
+        )
+    )
+    if not wheels:
+        raise ValueError(f"No wheel is available for {version}.")
+    wheel = wheels[0]
+    if urlparse(wheel["url"]).scheme != "https":
+        raise ValueError("The package URL is not HTTPS.")
+    return wheel
+
+
+def _download_verified(entry, destination):
+    expected = (entry.get("digests") or {}).get("sha256")
+    request = urllib.request.Request(
+        entry["url"],
+        headers={"User-Agent": "Linky Android"},
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        data = response.read()
+    if len(data) > 40 * 1024 * 1024:
+        raise ValueError("The engine package is unexpectedly large.")
+    if expected and hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError("The engine package failed its SHA-256 check.")
+    with open(destination, "wb") as handle:
+        handle.write(data)
+
+
+def _safe_extract(wheel, target):
+    os.makedirs(target, exist_ok=True)
+    with zipfile.ZipFile(wheel) as archive:
+        for name in archive.namelist():
+            parts = name.replace("\\", "/").split("/")
+            if name.startswith("/") or ".." in parts:
+                raise ValueError("The engine package contains an unsafe path.")
+        archive.extractall(target)
+
+
+def _required_ejs_version(wheel):
+    try:
+        with zipfile.ZipFile(wheel) as archive:
+            for name in archive.namelist():
+                if not name.endswith(".dist-info/METADATA"):
+                    continue
+                text = archive.read(name).decode("utf-8", "ignore")
+                match = re.search(
+                    r"Requires-Dist:\s*yt-dlp-ejs\s*==\s*([^\s;]+)",
+                    text,
+                    re.I,
+                )
+                return match.group(1) if match else None
+    except Exception:
+        pass
+    return None
+
+
+def update_engine(channel="stable"):
+    channel = "nightly" if str(channel).lower() == "nightly" else "stable"
+    root = _engine_root()
+    os.makedirs(root, exist_ok=True)
+    work = tempfile.mkdtemp(prefix="linky-engine-", dir=root)
+    try:
+        yt_data = _pypi_json("yt-dlp")
+        yt_version = _pick_release(yt_data, channel)
+        yt_wheel = _wheel_for(yt_data, yt_version)
+        yt_path = os.path.join(work, "yt-dlp.whl")
+        _download_verified(yt_wheel, yt_path)
+
+        ejs_data = _pypi_json("yt-dlp-ejs")
+        required = _required_ejs_version(yt_path)
+        if required and required in (ejs_data.get("releases") or {}):
+            ejs_version = required
+        else:
+            ejs_version = _pick_release(ejs_data, "stable")
+        ejs_wheel = _wheel_for(ejs_data, ejs_version)
+        ejs_path = os.path.join(work, "yt-dlp-ejs.whl")
+        _download_verified(ejs_wheel, ejs_path)
+
+        yt_target = os.path.join(root, "yt-dlp", yt_version)
+        ejs_target = os.path.join(root, "yt-dlp-ejs", ejs_version)
+        shutil.rmtree(yt_target, ignore_errors=True)
+        shutil.rmtree(ejs_target, ignore_errors=True)
+        _safe_extract(yt_path, yt_target)
+        _safe_extract(ejs_path, ejs_target)
+
+        previous = _read_engine_pointer(root)
+        pointer = {
+            "version": 1,
+            "channel": channel,
+            "yt_dlp": yt_target,
+            "yt_dlp_ejs": ejs_target,
+            "yt_dlp_version": yt_version,
+            "yt_dlp_ejs_version": ejs_version,
+            "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+        if previous:
+            pointer["previous"] = previous
+        _write_engine_pointer(pointer, root)
+        _reset_engine_failures()
+        return json.dumps(
+            {
+                "updated": True,
+                "yt_dlp": yt_version,
+                "yt_dlp_ejs": ejs_version,
+                "channel": channel,
+                "needs_restart": True,
+            }
+        )
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def rollback_engine():
+    root = _engine_root()
+    _reset_engine_failures()
+    pointer = _read_engine_pointer(root)
+    if not pointer:
+        return json.dumps({"rolled_back": False, "reason": "No downloaded engine."})
+    previous = pointer.get("previous")
+    if isinstance(previous, dict) and previous.get("yt_dlp"):
+        _write_engine_pointer(previous, root)
+        return json.dumps(
+            {
+                "rolled_back": True,
+                "yt_dlp": previous.get("yt_dlp_version"),
+                "yt_dlp_ejs": previous.get("yt_dlp_ejs_version"),
+                "needs_restart": True,
+            }
+        )
+    path = os.path.join(root, _ENGINE_POINTER)
+    if os.path.isfile(path):
+        os.remove(path)
+    return json.dumps(
+        {"rolled_back": True, "yt_dlp": "bundled", "needs_restart": True}
+    )
 
 
 def _headers_for(fmt, info):
@@ -174,6 +641,25 @@ def _size_of(fmt):
     return None
 
 
+def _chapters_for(info):
+    chapters = []
+    for entry in info.get("chapters") or []:
+        if not isinstance(entry, dict):
+            continue
+        start = entry.get("start_time")
+        end = entry.get("end_time")
+        if not isinstance(start, (int, float)) or start < 0:
+            continue
+        chapter = {
+            "title": str(entry.get("title") or "Chapter")[:200],
+            "start": int(start),
+        }
+        if isinstance(end, (int, float)) and end > start:
+            chapter["end"] = int(end)
+        chapters.append(chapter)
+    return chapters[:200]
+
+
 def _probe_size_url(url, headers):
     if not isinstance(url, str) or urlparse(url).scheme not in ("http", "https"):
         return None
@@ -219,6 +705,18 @@ def _encoded_height(url):
 
 _X_HOSTS = ("x.com", "twitter.com", "mobile.twitter.com", "mobile.x.com")
 _INSTAGRAM_HOSTS = ("instagram.com", "www.instagram.com")
+_GALLERY_HOSTS = (
+    "instagram.com",
+    "pinterest.",
+    "tumblr.com",
+    "pixiv.net",
+    "flickr.com",
+    "deviantart.com",
+    "artstation.com",
+    "imgur.com",
+    "threads.net",
+    "bsky.app",
+)
 
 _last_extract_error = ""
 
@@ -734,19 +1232,19 @@ def _extract_items(info, raw_url):
     source_page = str(info.get("webpage_url") or raw_url)
     duration = info.get("duration")
     uploader = info.get("uploader") or info.get("channel")
+    chapters = _chapters_for(info)
     video_formats = []
     audio_formats = []
 
     for fmt in info.get("formats") or []:
         if fmt.get("has_drm"):
             continue
-        media_url = fmt.get("url")
+        media_url = fmt.get("url") or fmt.get("manifest_url")
         if not isinstance(media_url, str):
             continue
         if urlparse(media_url).scheme not in ("http", "https"):
             continue
-        if not _is_direct_format(fmt):
-            # HLS/DASH needs a manifest downloader (ffmpeg); not available.
+        if not _is_direct_format(fmt) and not _is_manifest_format(fmt):
             continue
         if _codec_name(fmt, "vcodec"):
             video_formats.append(fmt)
@@ -756,29 +1254,50 @@ def _extract_items(info, raw_url):
     results = []
     best_by_height = {}
     for fmt in video_formats:
-        height = _height_for(fmt)
-        if height is None:
-            continue
+        height = _quality_height(fmt)
         current = best_by_height.get(height)
         if current is None or _video_rank(fmt) > _video_rank(current):
             best_by_height[height] = fmt
 
-    for height in sorted(best_by_height, reverse=True):
+    ordered_heights = sorted(
+        best_by_height,
+        key=lambda height: (height is not None, height or 0),
+        reverse=True,
+    )
+    for height in ordered_heights:
         fmt = best_by_height[height]
+        manifest = _is_manifest_format(fmt)
         combined = _is_combined(fmt)
         extension = str(fmt.get("ext") or "mp4").lower()
-        if combined:
+        media_url = fmt.get("url")
+        if manifest:
+            kind = "video"
+            audio = None
+            size = None
+            mime_type = _manifest_mime(fmt)
+            requires_extractor = False
+            media_url = _manifest_url(fmt, "video")
+            found_in = (
+                "yt-dlp HLS"
+                if mime_type.startswith("application/vnd.apple")
+                else "yt-dlp DASH"
+            )
+        elif combined:
             kind = "video"
             audio = None
             size = _size_of(fmt)
             mime_type = fmt.get("mime_type") or _mime_for(kind, extension)
-            requires_extractor = not _is_direct_format(fmt)
+            requires_extractor = False
+            found_in = "yt-dlp on device"
         else:
             video_codec = _codec_name(fmt, "vcodec")
             preferred_audio = (
                 "webm" if video_codec in _WEBM_VIDEO_CODECS else "m4a"
             )
-            audio = _best_audio(audio_formats, preferred_audio)
+            direct_audio = [
+                entry for entry in audio_formats if _is_direct_format(entry)
+            ]
+            audio = _best_audio(direct_audio, preferred_audio)
             if audio is None:
                 continue
             output_extension = _mux_container(
@@ -795,10 +1314,15 @@ def _extract_items(info, raw_url):
                 else None
             )
             requires_extractor = True
+            found_in = "yt-dlp on device"
 
-        label = f"{height}p"
+        label = (
+            f"{height}p"
+            if height
+            else str(fmt.get("format_note") or "Original").strip() or "Original"
+        )
         item = {
-            "url": fmt.get("url"),
+            "url": media_url,
             "type": "video",
             "title": f"{title} · {label}"[:300],
             "group_title": title,
@@ -812,7 +1336,8 @@ def _extract_items(info, raw_url):
             "duration": duration,
             "uploader": uploader,
             "format_id": fmt.get("format_id"),
-            "found_in": "yt-dlp on device",
+            "found_in": found_in,
+            "chapters": chapters,
             "request_headers": _headers_for(fmt, info),
             "requires_extractor": requires_extractor,
             "is_downloadable": True,
@@ -874,6 +1399,7 @@ def _extract_items(info, raw_url):
                     "uploader": uploader,
                     "format_id": fmt.get("format_id"),
                     "found_in": "yt-dlp on device",
+                    "chapters": chapters,
                     "request_headers": _headers_for(fmt, info),
                     "requires_extractor": False,
                     "is_downloadable": True,
@@ -881,8 +1407,12 @@ def _extract_items(info, raw_url):
             )
 
     audio_options = []
+    audio_candidates = list(audio_formats)
+    direct_audio_formats = [
+        entry for entry in audio_formats if _is_direct_format(entry)
+    ]
     for preferred_ext in ("m4a", "webm"):
-        audio = _best_audio(audio_formats, preferred_ext)
+        audio = _best_audio(direct_audio_formats, preferred_ext)
         if audio is None:
             continue
         extension = str(audio.get("ext") or preferred_ext).lower()
@@ -907,11 +1437,91 @@ def _extract_items(info, raw_url):
                 "format_id": audio.get("format_id"),
                 "found_in": "yt-dlp on device",
                 "request_headers": _audio_headers(info),
-                "requires_extractor": not _is_direct_format(audio),
+                "requires_extractor": False,
+                "is_downloadable": True,
+            }
+        )
+    for audio in audio_candidates:
+        if not _is_manifest_format(audio):
+            continue
+        manifest_url = _manifest_url(audio, "audio")
+        if not isinstance(manifest_url, str) or not manifest_url:
+            continue
+        if any(entry["url"] == manifest_url for entry in audio_options):
+            continue
+        mime_type = _manifest_mime(audio)
+        label = "Audio (HLS)" if mime_type.startswith("application/vnd.apple") else "Audio (DASH)"
+        audio_options.append(
+            {
+                "url": manifest_url,
+                "type": "audio",
+                "title": f"{title} · {label}"[:300],
+                "group_title": title,
+                "quality_label": label,
+                "mime_type": mime_type,
+                "thumbnail": thumbnail,
+                "source_page": source_page,
+                "size": None,
+                "width": None,
+                "height": None,
+                "duration": duration,
+                "uploader": uploader,
+                "format_id": audio.get("format_id"),
+                "found_in": "yt-dlp manifest",
+                "request_headers": _audio_headers(info),
+                "requires_extractor": False,
                 "is_downloadable": True,
             }
         )
     results.extend(audio_options)
+
+    seen_subtitles = set()
+    subtitle_count = 0
+    for language, tracks in (info.get("subtitles") or {}).items():
+        if not isinstance(tracks, list):
+            continue
+        for track in tracks:
+            if subtitle_count >= 20:
+                break
+            if not isinstance(track, dict):
+                continue
+            subtitle_url = track.get("url")
+            if not isinstance(subtitle_url, str):
+                continue
+            if urlparse(subtitle_url).scheme not in ("http", "https"):
+                continue
+            if subtitle_url in seen_subtitles:
+                continue
+            seen_subtitles.add(subtitle_url)
+            extension = str(track.get("ext") or "vtt").lower()
+            subtitle_count += 1
+            results.append(
+                {
+                    "url": subtitle_url,
+                    "type": "subtitle",
+                    "title": f"{title} · {language}"[:300],
+                    "group_title": title,
+                    "quality_label": str(language),
+                    "mime_type": {
+                        "srt": "application/x-subrip",
+                        "ttml": "application/ttml+xml",
+                        "ass": "text/x-ass",
+                        "ssa": "text/x-ssa",
+                    }.get(extension, "text/vtt"),
+                    "thumbnail": None,
+                    "source_page": source_page,
+                    "size": _size_of(track),
+                    "width": None,
+                    "height": None,
+                    "duration": duration,
+                    "uploader": uploader,
+                    "format_id": track.get("name") or f"subtitle-{language}",
+                    "found_in": "yt-dlp subtitles",
+                    "request_headers": _headers_for(track, info),
+                    "requires_extractor": False,
+                    "is_downloadable": True,
+                }
+            )
 
     if not results and not _has_av_stream(info):
         page_host = (urlparse(source_page).hostname or "").lower()
@@ -1851,8 +2461,11 @@ def _extract_info(raw_url, cookie_path):
         "socket_timeout": 20,
         "extractor_retries": 2,
         "retries": 2,
-        "cachedir": False,
+        "cachedir": _cache_dir() or False,
     }
+    js_runtimes = _js_runtime_options()
+    if js_runtimes:
+        options["js_runtimes"] = js_runtimes
     if cookie_path:
         options["cookiefile"] = cookie_path
     with YoutubeDL(options) as ydl:
@@ -1905,6 +2518,72 @@ def _items_from_info(info, raw_url):
         base = re.sub(r"^Video by ", "Photo by ", str(item.get("title") or "Photo"))
         item["title"] = f"{base} · Photo {photo_index}"[:300]
     return result
+
+
+def extract_playlist(raw_url, cookie_text=""):
+    parsed = urlparse(raw_url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Enter a valid public playlist or channel URL.")
+    host = (parsed.hostname or "").lower()
+    is_youtube = host.endswith("youtube.com") or host == "youtu.be"
+    cookie_path = None if is_youtube else _write_cookie_file(cookie_text)
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": False,
+        "extract_flat": "in_playlist",
+        "playlistend": 300,
+        "ignoreerrors": True,
+        "skip_download": True,
+        "socket_timeout": 20,
+        "extractor_retries": 2,
+        "retries": 2,
+        "cachedir": _cache_dir() or False,
+    }
+    js_runtimes = _js_runtime_options()
+    if js_runtimes:
+        options["js_runtimes"] = js_runtimes
+    if cookie_path:
+        options["cookiefile"] = cookie_path
+    try:
+        with YoutubeDL(options) as ydl:
+            info = ydl.extract_info(raw_url, download=False)
+        entries = (info or {}).get("entries") or []
+        items = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            page_url = entry.get("webpage_url") or entry.get("url")
+            if not isinstance(page_url, str) or not page_url:
+                continue
+            if not page_url.startswith(("http://", "https://")):
+                video_id = entry.get("id")
+                if video_id and host.endswith("youtube.com"):
+                    page_url = f"https://www.youtube.com/watch?v={video_id}"
+                else:
+                    continue
+            items.append(
+                {
+                    "url": page_url,
+                    "title": str(entry.get("title") or "Untitled")[:300],
+                    "id": entry.get("id"),
+                    "thumbnail": entry.get("thumbnail"),
+                    "duration": entry.get("duration"),
+                    "uploader": entry.get("uploader") or entry.get("channel"),
+                }
+            )
+            if len(items) >= 300:
+                break
+        return json.dumps(
+            {
+                "title": str((info or {}).get("title") or "Playlist"),
+                "count": len(items),
+                "entries": items,
+            }
+        )
+    finally:
+        if cookie_path and os.path.exists(cookie_path):
+            os.remove(cookie_path)
 
 
 def extract(raw_url, cookie_text=""):
@@ -2033,11 +2712,36 @@ def extract(raw_url, cookie_text=""):
                         items.append(image)
                         existing_urls.add(str(image.get("url")))
                 items = items[:300]
+        host = (parsed.hostname or "").lower()
+        gallery_host = host.startswith("pinterest.") or any(
+            host == entry or host.endswith("." + entry)
+            for entry in _GALLERY_HOSTS
+            if not entry.endswith(".")
+        )
+        if not is_youtube and (gallery_host or not items):
+            try:
+                from linky_gallery import list_media
+
+                existing = {str(item.get("url")) for item in items}
+                for extra in list_media(raw_url, cookie_text):
+                    url = str(extra.get("url") or "")
+                    if not url or url in existing:
+                        continue
+                    existing.add(url)
+                    items.append(extra)
+                items = items[:600]
+            except Exception:
+                pass
         print(
             f"linky-ytdlp: {parsed.hostname} -> {len(items)} playable format(s)",
             flush=True,
         )
-        return json.dumps({"media": items, "source": "yt-dlp"})
+        response = {"media": items, "source": "yt-dlp"}
+        if items:
+            _reset_engine_failures()
+        elif _last_extract_error and _record_engine_failure():
+            response["engine_rolled_back"] = True
+        return json.dumps(response)
     finally:
         if cookie_path and os.path.exists(cookie_path):
             os.remove(cookie_path)
@@ -2122,9 +2826,12 @@ def _ytdlp_options(cookie_path):
         "skip_download": False,
         "socket_timeout": 60,
         "retries": 2,
-        "cachedir": False,
+        "cachedir": _cache_dir() or False,
         "noprogress": True,
     }
+    js_runtimes = _js_runtime_options()
+    if js_runtimes:
+        options["js_runtimes"] = js_runtimes
     if cookie_path:
         options["cookiefile"] = cookie_path
     return options

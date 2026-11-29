@@ -1,5 +1,6 @@
 import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../services/detection_log_service.dart';
 import '../../theme/app_theme.dart';
@@ -10,6 +11,23 @@ class DetectionLogsScreen extends StatelessWidget {
 
   String _time(DateTime time) =>
       '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}:${time.second.toString().padLeft(2, '0')}';
+
+  Future<void> _copyLogs(
+    BuildContext context,
+    List<DetectionLogEntry> entries,
+  ) async {
+    final text = [
+      'Linky detection log',
+      for (final entry in entries)
+        '${entry.time.toIso8601String()} [${entry.source}] ${entry.event} '
+            '${entry.url}${entry.detail == null ? '' : ' — ${entry.detail}'}',
+    ].join('\n');
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Detection logs copied.')),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -52,6 +70,14 @@ class DetectionLogsScreen extends StatelessWidget {
                       ),
                     ),
                     RoundIconButton(
+                      icon: HugeIcons.strokeRoundedCopy01,
+                      tooltip: 'Copy logs',
+                      onPressed: entries.isEmpty
+                          ? null
+                          : () => _copyLogs(context, entries),
+                    ),
+                    const SizedBox(width: 8),
+                    RoundIconButton(
                       icon: HugeIcons.strokeRoundedDelete02,
                       tooltip: 'Clear logs',
                       color: palette.destructive,
@@ -86,7 +112,8 @@ class DetectionLogsScreen extends StatelessWidget {
                                 color: palette.accent,
                                 borderRadius: BorderRadius.circular(12),
                               ),
-                              child: HugeIcon(icon: HugeIcons.strokeRoundedGlobe,
+                              child: HugeIcon(
+                                  icon: HugeIcons.strokeRoundedGlobe,
                                   size: 19,
                                   color: palette.accentForeground),
                             ),

@@ -170,6 +170,7 @@ class HlsDownloader {
     bool Function()? isCancelled,
     bool audioOnly = false,
     void Function()? onLiveDetected,
+    int? preferredHeight,
   }) async {
     final uri = Uri.tryParse(url);
     if (uri == null || !{'http', 'https'}.contains(uri.scheme)) {
@@ -187,10 +188,13 @@ class HlsDownloader {
       var media = root;
       _HlsVariant? variant;
       if (root.isMaster) {
-        variant = _bestVariant(root.variants);
+        variant = _bestVariant(root.variants, preferredHeight: preferredHeight);
         media = await _loadPlaylist(client, variant.uri, headers);
         if (media.isMaster) {
-          variant = _bestVariant(media.variants);
+          variant = _bestVariant(
+            media.variants,
+            preferredHeight: preferredHeight,
+          );
           media = await _loadPlaylist(client, variant.uri, headers);
         }
       }
@@ -331,7 +335,25 @@ class HlsDownloader {
     }
   }
 
-  _HlsVariant _bestVariant(List<_HlsVariant> variants) {
+  _HlsVariant _bestVariant(
+    List<_HlsVariant> variants, {
+    int? preferredHeight,
+  }) {
+    if (preferredHeight != null && preferredHeight > 0) {
+      _HlsVariant? nearest;
+      var nearestDelta = 1 << 30;
+      for (final variant in variants) {
+        final height = variant.height;
+        if (height == null || height <= 0) continue;
+        if (height == preferredHeight) return variant;
+        final delta = (height - preferredHeight).abs();
+        if (delta < nearestDelta) {
+          nearestDelta = delta;
+          nearest = variant;
+        }
+      }
+      if (nearest != null) return nearest;
+    }
     final sorted = List<_HlsVariant>.from(variants)
       ..sort((a, b) {
         final height = (b.height ?? 0).compareTo(a.height ?? 0);

@@ -125,6 +125,7 @@ class DashDownloader {
     bool audioOnly = false,
     void Function()? onLiveDetected,
     String? preferredFormatId,
+    int? preferredHeight,
   }) async {
     final uri = Uri.tryParse(url);
     if (uri == null || !{'http', 'https'}.contains(uri.scheme)) {
@@ -146,7 +147,11 @@ class DashDownloader {
         throw const FormatException('The DASH manifest has no media tracks.');
       }
       final video = _byId(parsed.representations, 'video', preferredFormatId) ??
-          _best(parsed.representations, 'video');
+          _best(
+            parsed.representations,
+            'video',
+            preferredHeight: preferredHeight,
+          );
       final audio = _best(parsed.representations, 'audio');
       if (video == null && audio == null) {
         throw const FormatException(
@@ -171,6 +176,7 @@ class DashDownloader {
           onProgress: onProgress,
           isCancelled: isCancelled,
           audioOnly: audioOnly,
+          preferredHeight: preferredHeight,
         );
       }
       final skipVideo = audioOnly && audio != null;
@@ -250,12 +256,29 @@ class DashDownloader {
 
   _DashRepresentation? _best(
     List<_DashRepresentation> representations,
-    String kind,
-  ) {
-    final matches =
-        representations.where((representation) => representation.kind == kind);
+    String kind, {
+    int? preferredHeight,
+  }) {
+    final matches = representations
+        .where((representation) => representation.kind == kind)
+        .toList(growable: false);
     if (matches.isEmpty) return null;
-    final sorted = List<_DashRepresentation>.from(matches)
+    if (kind == 'video' && preferredHeight != null && preferredHeight > 0) {
+      _DashRepresentation? nearest;
+      var nearestDelta = 1 << 30;
+      for (final representation in matches) {
+        final height = representation.height;
+        if (height == null || height <= 0) continue;
+        if (height == preferredHeight) return representation;
+        final delta = (height - preferredHeight).abs();
+        if (delta < nearestDelta) {
+          nearestDelta = delta;
+          nearest = representation;
+        }
+      }
+      if (nearest != null) return nearest;
+    }
+    final sorted = matches
       ..sort((a, b) {
         if (kind == 'video') {
           final height = (b.height ?? 0).compareTo(a.height ?? 0);
@@ -317,6 +340,7 @@ class DashDownloader {
     required void Function(int completed, int total) onProgress,
     bool Function()? isCancelled,
     required bool audioOnly,
+    int? preferredHeight,
   }) async {
     await workDirectory.create(recursive: true);
     final videoInit = File(
@@ -329,7 +353,11 @@ class DashDownloader {
     var videoIndex = 0;
     var audioIndex = 0;
     var bytes = 0;
-    final videoId = _best(initial.representations, 'video')?.id;
+    final videoId = _best(
+      initial.representations,
+      'video',
+      preferredHeight: preferredHeight,
+    )?.id;
     final audioId = _best(initial.representations, 'audio')?.id;
     var warning = initial.isLive ? null : 'The manifest is no longer live.';
     var stopped = false;

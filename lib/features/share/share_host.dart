@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../services/shell_navigation.dart';
 import '../../services/shared_link_channel.dart';
+import '../../services/platform_extractor.dart';
 import '../browser/media_browser_screen.dart';
+import '../settings/engine_screen.dart';
 import '../shell/app_shell.dart';
 import 'share_popup_screen.dart';
 
@@ -51,12 +53,80 @@ class _ShareHostState extends State<ShareHost> {
 
   void _handleSharedText(String text) {
     if (!mounted) return;
+    final uri = Uri.tryParse(text);
+    if (uri != null && uri.scheme == 'linky') {
+      if (_handleDeepLink(uri)) return;
+    }
     setState(() {
       _shareMode = true;
       _hidden = false;
       _text = text;
     });
     _notifyReady();
+  }
+
+  bool _handleDeepLink(Uri uri) {
+    if (uri.host == 'settings' && uri.pathSegments.contains('engine')) {
+      setState(() {
+        _shareMode = false;
+        _hidden = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const EngineScreen()),
+        );
+      });
+      return true;
+    }
+    if (uri.host == 'engine') {
+      setState(() {
+        _shareMode = false;
+        _hidden = false;
+      });
+      _runEngineCommand(uri.pathSegments.contains('rollback'));
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _runEngineCommand(bool rollback) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          rollback
+              ? 'Rolling back the extractor engine...'
+              : 'Updating extractor engine...',
+        ),
+        duration: const Duration(minutes: 5),
+      ),
+    );
+    final extractor = PlatformExtractor();
+    try {
+      if (rollback) {
+        await extractor.rollbackEngine();
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Engine rolled back. Restart Linky to apply.'),
+          ),
+        );
+      } else {
+        final result = await extractor.updateEngine();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Engine downloaded: yt-dlp ${result['yt_dlp'] ?? ''}, '
+              'EJS ${result['yt_dlp_ejs'] ?? ''}. Restart to apply.',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Engine command failed: $error')),
+      );
+    }
   }
 
   void _handleLaunchModeChanged(bool shareMode) {
@@ -108,10 +178,18 @@ class _ShareHostState extends State<ShareHost> {
   }
 
   Future<void> _closePopup() async {
+    if (!widget.startInShareMode) {
+      if (mounted) setState(() => _shareMode = false);
+      return;
+    }
     await SharedLinkChannel.closePopup();
   }
 
   Future<void> _minimizeAfterDownload(int _) async {
+    if (!widget.startInShareMode) {
+      if (mounted) setState(() => _shareMode = false);
+      return;
+    }
     await SharedLinkChannel.minimizePopup();
   }
 

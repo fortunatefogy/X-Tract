@@ -108,9 +108,7 @@ class BookmarksService extends ChangeNotifier {
       BookmarkEntry(
         id: '${DateTime.now().microsecondsSinceEpoch}-${_entries.length}',
         url: normalized,
-        title: cleanTitle == null || cleanTitle.isEmpty
-            ? uri.host
-            : cleanTitle,
+        title: cleanTitle == null || cleanTitle.isEmpty ? uri.host : cleanTitle,
         thumbnail: thumbnail == null || thumbnail.isEmpty ? null : thumbnail,
         createdAt: DateTime.now(),
       ),
@@ -162,6 +160,25 @@ class BookmarksService extends ChangeNotifier {
     _entries.clear();
     notifyListeners();
     await _save();
+  }
+
+  List<Map<String, dynamic>> exportBackup() =>
+      [for (final entry in _entries) entry.toJson()];
+
+  Future<int> importBackup(List<dynamic> raw) async {
+    var added = 0;
+    for (final item in raw.whereType<Map>()) {
+      final entry = BookmarkEntry.fromJson(Map<String, dynamic>.from(item));
+      if (entry.url.isEmpty) continue;
+      if (_entries.any((existing) => existing.id == entry.id)) continue;
+      _entries.add(entry);
+      added++;
+    }
+    if (added == 0) return 0;
+    _entries.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    notifyListeners();
+    await _save();
+    return added;
   }
 
   Future<File> _storeFile() async {

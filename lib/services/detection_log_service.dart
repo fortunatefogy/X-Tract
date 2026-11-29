@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'settings_service.dart';
+
 class DetectionLogEntry {
   DetectionLogEntry({
     required this.source,
@@ -30,6 +32,7 @@ class DetectionLogService extends ChangeNotifier {
   bool get isEmpty => _entries.isEmpty;
 
   void log(String source, String event, String url, {String? detail}) {
+    if (SettingsService.instance.incognito) return;
     _entries.add(DetectionLogEntry(
       source: source,
       event: event,

@@ -1,9 +1,11 @@
 import 'package:hugeicons/hugeicons.dart';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../services/device_media_channel.dart';
 import '../../services/download_service.dart';
 import '../../services/shell_navigation.dart';
 import '../../services/storage_service.dart';
@@ -21,6 +23,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   final Map<String, DateTime> _speedSampledAt = {};
   final Map<String, double> _speedProgress = {};
   final Map<String, double> _speeds = {};
+  String _query = '';
 
   @override
   void initState() {
@@ -101,6 +104,18 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     await Clipboard.setData(ClipboardData(text: raw));
     if (!mounted) return;
     _toast('Copied $count queued task(s) to the clipboard.');
+  }
+
+  Future<void> _exportHistory() async {
+    final raw = DownloadService.instance.exportHistory();
+    final count = (jsonDecode(raw) as List).length;
+    if (count == 0) {
+      _toast('No completed downloads to export.');
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: raw));
+    if (!mounted) return;
+    _toast('Copied $count completed download(s) to the clipboard.');
   }
 
   Future<void> _importQueue() async {
@@ -194,16 +209,24 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final downloads = DownloadService.instance;
-    final all = downloads.records;
+    final query = _query.trim().toLowerCase();
+    final all = downloads.records
+        .where((record) =>
+            query.isEmpty ||
+            record.title.toLowerCase().contains(query) ||
+            record.url.toLowerCase().contains(query))
+        .toList(growable: false);
     final active =
         all.where((record) => record.state.isActive).toList(growable: false);
     final failures = all
         .where((record) =>
             record.state == DownloadState.failed ||
             record.state == DownloadState.canceled)
+        .take(20)
         .toList(growable: false);
     final completed = all
         .where((record) => record.state == DownloadState.complete)
+        .take(20)
         .toList(growable: false);
 
     final overall = active.isEmpty
@@ -251,14 +274,16 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 ),
                 PopupMenuButton<String>(
                   tooltip: 'Queue tools',
-                  icon:
-                      HugeIcon(icon: HugeIcons.strokeRoundedMoreHorizontal, color: palette.foreground),
+                  icon: HugeIcon(
+                      icon: HugeIcons.strokeRoundedMoreHorizontal,
+                      color: palette.foreground),
                   onSelected: (value) {
                     if (value == 'pauseAll') downloads.pauseAll();
                     if (value == 'resumeAll') downloads.resumeAll();
                     if (value == 'retryAll') downloads.retryAll();
                     if (value == 'clear') _clearFinishedWithConfirm();
                     if (value == 'export') _exportQueue();
+                    if (value == 'exportHistory') _exportHistory();
                     if (value == 'import') _importQueue();
                     if (value == 'openFolder') _openFolder();
                     if (value == 'move') _moveDownloads();
@@ -302,6 +327,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                       child: Text('Export queue'),
                     ),
                     const PopupMenuItem(
+                      value: 'exportHistory',
+                      child: Text('Copy download history'),
+                    ),
+                    const PopupMenuItem(
                       value: 'import',
                       child: Text('Import queue'),
                     ),
@@ -309,7 +338,22 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 12),
+            TextField(
+              onChanged: (value) => setState(() => _query = value),
+              decoration: InputDecoration(
+                hintText: 'Search downloads',
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                isDense: true,
+                filled: true,
+                fillColor: palette.input,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
             Row(
               children: [
                 Expanded(
@@ -346,14 +390,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
               child: Row(
                 children: [
-                  HugeIcon(icon: HugeIcons.strokeRoundedFolder02,
-                      size: 18, color: AppColors.primary),
+                  HugeIcon(
+                      icon: HugeIcons.strokeRoundedFolder02,
+                      size: 18,
+                      color: AppColors.primary),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       'Downloaded files are saved in your Library.',
-                      style:
-                          AppText.body(12, color: palette.mutedForeground),
+                      style: AppText.body(12, color: palette.mutedForeground),
                     ),
                   ),
                   TextButton(
@@ -366,7 +411,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             const SizedBox(height: 22),
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: _activeSection(active, failures),
+              children: _activeSection(active, failures, completed),
             ),
           ],
         ),
@@ -377,8 +422,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   List<Widget> _activeSection(
     List<DownloadRecord> active,
     List<DownloadRecord> failures,
+    List<DownloadRecord> completed,
   ) {
-    if (active.isEmpty && failures.isEmpty) {
+    if (active.isEmpty && failures.isEmpty && completed.isEmpty) {
       return [
         const SizedBox(height: 24),
         const EmptyState(
@@ -407,8 +453,13 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         const SizedBox(height: 12),
       ],
       if (failures.isNotEmpty) ...[
-        SectionLabel('Needs attention · ${failures.length}'),
+        SectionLabel('Needs attention � ${failures.length}'),
         for (final record in failures) _transferCard(record),
+        const SizedBox(height: 12),
+      ],
+      if (completed.isNotEmpty) ...[
+        SectionLabel('Completed � ${completed.length}'),
+        for (final record in completed) _transferCard(record),
       ],
     ];
   }
@@ -435,13 +486,18 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         : 'Preparing…';
     final rate = _speeds[record.taskId];
     final speedLabel = rate != null && rate.isFinite && rate > 0
-        ? ' · ${_formatSpeed(rate)}'
+        ? ' � ${_formatSpeed(rate)}'
         : '';
+    final queueIds = DownloadService.instance.pendingIds;
+    final queueIndex = queueIds.indexOf(record.taskId);
+    final canMoveUp = queueIndex > 0;
+    final canMoveDown = queueIndex >= 0 && queueIndex < queueIds.length - 1;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: AppCard(
         padding: const EdgeInsets.all(14),
+        onTap: () => _showDetails(record),
         child: Column(
           children: [
             Row(
@@ -453,8 +509,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     color: palette.accent,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: HugeIcon(icon: 
-                    record.type == 'audio'
+                  child: HugeIcon(
+                    icon: record.type == 'audio'
                         ? HugeIcons.strokeRoundedMusicNote01
                         : record.type == 'image'
                             ? HugeIcons.strokeRoundedImage01
@@ -531,8 +587,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                             side: BorderSide.none,
                             minimumSize: const Size(0, 44),
                           ),
-                          icon: HugeIcon(icon: 
-                            record.isLive
+                          icon: HugeIcon(
+                            icon: record.isLive
                                 ? HugeIcons.strokeRoundedStopCircle
                                 : HugeIcons.strokeRoundedPause,
                             size: 18,
@@ -545,8 +601,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                   ? () =>
                                       DownloadService.instance.resume(record)
                                   : () => _retry(record),
-                              icon: HugeIcon(icon: 
-                                canResume
+                              icon: HugeIcon(
+                                icon: canResume
                                     ? HugeIcons.strokeRoundedPlay
                                     : HugeIcons.strokeRoundedRefresh,
                                 size: 18,
@@ -560,11 +616,31 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                 side: BorderSide.none,
                                 minimumSize: const Size(0, 44),
                               ),
-                              icon:
-                                  const HugeIcon(icon: HugeIcons.strokeRoundedClock01, size: 18),
+                              icon: const HugeIcon(
+                                  icon: HugeIcons.strokeRoundedClock01,
+                                  size: 18),
                               label: Text(_stateLabel(record.state)),
                             ),
                 ),
+                if (queueIndex >= 0) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Move up',
+                    onPressed: canMoveUp
+                        ? () => DownloadService.instance
+                            .moveQueued(record.taskId, -1)
+                        : null,
+                    icon: const Icon(Icons.keyboard_arrow_up_rounded),
+                  ),
+                  IconButton(
+                    tooltip: 'Move down',
+                    onPressed: canMoveDown
+                        ? () => DownloadService.instance
+                            .moveQueued(record.taskId, 1)
+                        : null,
+                    icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                  ),
+                ],
                 const SizedBox(width: 8),
                 SizedBox(
                   width: 44,
@@ -580,7 +656,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                       foregroundColor: palette.destructive,
                       minimumSize: const Size(44, 44),
                     ),
-                    child: const HugeIcon(icon: HugeIcons.strokeRoundedCancel01, size: 18),
+                    child: const HugeIcon(
+                        icon: HugeIcons.strokeRoundedCancel01, size: 18),
                   ),
                 ),
               ],
@@ -590,6 +667,135 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       ),
     );
   }
+
+  Future<void> _showDetails(DownloadRecord record) async {
+    final palette = context.palette;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => Container(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+        decoration: BoxDecoration(
+          color: palette.card,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border.all(color: palette.border),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: palette.border,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                record.title,
+                style: AppText.display(20, color: palette.foreground),
+              ),
+              const SizedBox(height: 8),
+              _detailRow('State', _stateLabel(record.state)),
+              _detailRow('Type', record.type.toUpperCase()),
+              _detailRow('Source', record.sourcePage ?? record.url),
+              _detailRow('Folder', record.folder ?? 'Library root'),
+              _detailRow('File', record.filePath ?? 'Not saved yet'),
+              if (record.priority != 5)
+                _detailRow('Priority', '${record.priority}'),
+              if (record.wifiOnly) _detailRow('Network', 'Wi-Fi only'),
+              if (record.audioOnly) _detailRow('Output', 'Audio only'),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: record.url));
+                      _toast('URL copied.');
+                    },
+                    icon: const Icon(Icons.link_rounded, size: 16),
+                    label: const Text('Copy URL'),
+                  ),
+                  if (record.filePath != null)
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final file = File(record.filePath!);
+                        if (!await file.exists()) {
+                          _toast('The file is no longer on this device.');
+                          return;
+                        }
+                        await DeviceMediaChannel().openWithFile(file.path);
+                      },
+                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                      label: const Text('Open'),
+                    ),
+                  if (record.filePath != null)
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final file = File(record.filePath!);
+                        if (await file.exists()) {
+                          await DeviceMediaChannel().shareFile(file.path);
+                        }
+                      },
+                      icon: const Icon(Icons.share_rounded, size: 16),
+                      label: const Text('Share'),
+                    ),
+                  if (record.filePath != null)
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final file = File(record.filePath!);
+                        if (await file.exists()) await file.delete();
+                        DownloadService.instance.dismiss(record);
+                        if (context.mounted) Navigator.of(context).pop();
+                      },
+                      icon: Icon(Icons.delete_outline_rounded,
+                          size: 16, color: palette.destructive),
+                      label: Text(
+                        'Delete file',
+                        style: TextStyle(color: palette.destructive),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _detailRow(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 64,
+              child: Text(
+                label,
+                style: AppText.body(11, color: context.palette.mutedForeground),
+              ),
+            ),
+            Expanded(
+              child: Text(
+                value,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.body(11),
+              ),
+            ),
+          ],
+        ),
+      );
 
   String _stateLabel(DownloadState state) => switch (state) {
         DownloadState.queued => 'Queued',

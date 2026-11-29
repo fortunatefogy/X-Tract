@@ -2,13 +2,19 @@ import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../models/download_options.dart';
 import '../../models/media_item.dart';
+import '../../services/detection_log_service.dart';
 import '../../services/download_service.dart';
+import '../../services/failed_scan_service.dart';
 import '../../services/media_extractor.dart';
 import '../../services/platform_extractor.dart';
+import '../../services/preset_service.dart';
 import '../../services/settings_service.dart';
+import '../../services/site_rules_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/media_thumbnail.dart';
+import '../downloads/download_options_sheet.dart';
 import '../library/folder_picker.dart';
 
 class SharePopupScreen extends StatefulWidget {
@@ -39,6 +45,7 @@ class _SharePopupScreenState extends State<SharePopupScreen>
   late final Animation<double> _fade;
   late final Animation<Offset> _slide;
   List<MediaItem> _media = [];
+  DownloadOptions? _optionsOverride;
   bool _loading = false;
   bool _queueing = false;
   String? _error;
@@ -111,7 +118,14 @@ class _SharePopupScreenState extends State<SharePopupScreen>
             final platform = PlatformExtractor();
             final cookieText = await platform.cookieTextFor(url);
             extracted = await platform.extract(url, cookieText: cookieText);
-          } catch (_) {}
+          } catch (error) {
+            DetectionLogService.instance.log(
+              'share',
+              'yt-dlp failed',
+              url,
+              detail: error.toString(),
+            );
+          }
         }
         if (extracted.isEmpty && !MediaExtractor.skipHtmlFallback(url)) {
           extracted = await _extractor.extract(url);
@@ -119,10 +133,30 @@ class _SharePopupScreenState extends State<SharePopupScreen>
         for (final item in extracted) {
           if (!settings.isTypeEnabled(item.type)) continue;
           if (!settings.passesSizeThreshold(item.size)) continue;
+          final rule =
+              SiteRulesService.instance.ruleFor(item.sourcePage ?? item.url);
+          if (rule != null &&
+              (!rule.allowsType(item.type) || !rule.passesSize(item.size))) {
+            continue;
+          }
           found.putIfAbsent(item.url, () => item);
         }
-      } catch (_) {
+        DetectionLogService.instance.log(
+          'share',
+          extracted.isEmpty ? 'no media' : 'media found',
+          url,
+          detail:
+              '${extracted.length} item(s) · ${extracted.map((e) => e.type).toSet().join(', ')}',
+        );
+      } catch (error) {
         failed++;
+        DetectionLogService.instance.log(
+          'share',
+          'extract failed',
+          url,
+          detail: error.toString(),
+        );
+        await FailedScanService.instance.record(url, error);
       }
     }
     if (!mounted) return;
@@ -164,24 +198,52 @@ class _SharePopupScreenState extends State<SharePopupScreen>
   List<MediaItem> get _chosen =>
       _downloadable.where((item) => _selected.contains(_key(item))).toList();
 
-  Future<void> _download() async {
+  Future<void> _download({DownloadOptions? options}) async {
     final items = _chosen;
     if (items.isEmpty) return;
     setState(() => _queueing = true);
+    final effective =
+        options ?? _optionsOverride ?? PresetService.instance.effectiveOptions;
     var queued = 0;
+    var duplicates = 0;
     for (final item in items) {
       try {
-        await DownloadService.instance.enqueue(item);
+        await DownloadService.instance.enqueue(item, options: effective);
         queued++;
+      } on DuplicateDownloadException {
+        duplicates++;
       } catch (_) {}
     }
     if (!mounted) return;
     setState(() => _queueing = false);
     if (queued == 0) {
-      setState(() => _error = 'Could not queue the downloads. Try again.');
+      setState(
+        () => _error = duplicates > 0
+            ? 'Already downloaded.'
+            : 'Could not queue the downloads. Try again.',
+      );
       return;
     }
     widget.onDownloadQueued(queued);
+  }
+
+  Future<void> _openOptions() async {
+    final preview = _chosen.isEmpty ? null : _chosen.first;
+    final options = await showDownloadOptionsSheet(
+      context,
+      initial: _optionsOverride ?? PresetService.instance.effectiveOptions,
+      previewItem: preview,
+    );
+    if (options != null && mounted) {
+      setState(() => _optionsOverride = options);
+    }
+  }
+
+  Future<void> _instant() async {
+    final options = PresetService.instance.effectiveOptions;
+    await _download(
+      options: options.mode == 'ask' ? DownloadOptions.bestVideo : options,
+    );
   }
 
   void _toggle(MediaItem item) {
@@ -247,8 +309,10 @@ class _SharePopupScreenState extends State<SharePopupScreen>
                     color: AppColors.primary,
                     shape: BoxShape.circle,
                   ),
-                  child: const HugeIcon(icon: HugeIcons.strokeRoundedLink01,
-                      size: 20, color: Colors.white),
+                  child: const HugeIcon(
+                      icon: HugeIcons.strokeRoundedLink01,
+                      size: 20,
+                      color: Colors.white),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -287,8 +351,10 @@ class _SharePopupScreenState extends State<SharePopupScreen>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  HugeIcon(icon: HugeIcons.strokeRoundedInformationCircle,
-                      color: AppColors.amber, size: 32),
+                  HugeIcon(
+                      icon: HugeIcons.strokeRoundedInformationCircle,
+                      color: AppColors.amber,
+                      size: 32),
                   const SizedBox(height: 8),
                   Text(
                     _error!,
@@ -305,9 +371,10 @@ class _SharePopupScreenState extends State<SharePopupScreen>
                         child: const Text('Scan again'),
                       ),
                       if (_primaryUrl != null && widget.onOpenBrowser != null)
-                        FilledButton.tonalIcon( 
+                        FilledButton.tonalIcon(
                           onPressed: _openBrowser,
-                          icon: const HugeIcon(icon: HugeIcons.strokeRoundedGlobe, size: 18),
+                          icon: const HugeIcon(
+                              icon: HugeIcons.strokeRoundedGlobe, size: 18),
                           label: const Text('Open in Comet browser'),
                         ),
                     ],
@@ -332,8 +399,10 @@ class _SharePopupScreenState extends State<SharePopupScreen>
                   ),
                   child: Row(
                     children: [
-                      HugeIcon(icon: HugeIcons.strokeRoundedInformationCircle,
-                          color: AppColors.amber, size: 18),
+                      HugeIcon(
+                          icon: HugeIcons.strokeRoundedInformationCircle,
+                          color: AppColors.amber,
+                          size: 18),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -397,25 +466,49 @@ class _SharePopupScreenState extends State<SharePopupScreen>
                     child: FolderSelector(),
                   ),
                   const SizedBox(height: 4),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed:
-                          chosenCount == 0 || _queueing ? null : _download,
-                      icon: _queueing
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white),
-                            )
-                          : const HugeIcon(icon: HugeIcons.strokeRoundedDownload01, size: 18),
-                      label: Text(
-                        chosenCount == 0
-                            ? 'Select media to download'
-                            : 'Download $chosenCount · runs in background',
+                  Row(
+                    children: [
+                      IconButton.filledTonal(
+                        onPressed: _queueing ? null : _openOptions,
+                        tooltip: 'Download options',
+                        icon: const HugeIcon(
+                          icon: HugeIcons.strokeRoundedSettings02,
+                          size: 18,
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      IconButton.filledTonal(
+                        onPressed:
+                            chosenCount == 0 || _queueing ? null : _instant,
+                        tooltip: 'Instant download with preset',
+                        icon: const HugeIcon(
+                          icon: HugeIcons.strokeRoundedFlash,
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed:
+                              chosenCount == 0 || _queueing ? null : _download,
+                          icon: _queueing
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Colors.white),
+                                )
+                              : const HugeIcon(
+                                  icon: HugeIcons.strokeRoundedDownload01,
+                                  size: 18),
+                          label: Text(
+                            chosenCount == 0
+                                ? 'Select media to download'
+                                : 'Download $chosenCount � runs in background',
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -475,8 +568,8 @@ class _SharePopupScreenState extends State<SharePopupScreen>
                 poster: item.thumbnail,
                 headers: item.requestHeaders,
                 size: 48,
-                fallback: HugeIcon(icon: 
-                  item.type == 'image'
+                fallback: HugeIcon(
+                  icon: item.type == 'image'
                       ? HugeIcons.strokeRoundedImage01
                       : item.type == 'audio'
                           ? HugeIcons.strokeRoundedMusicNote01
@@ -508,8 +601,8 @@ class _SharePopupScreenState extends State<SharePopupScreen>
                 ),
               ),
               const SizedBox(width: 8),
-              HugeIcon(icon: 
-                !enabled
+              HugeIcon(
+                icon: !enabled
                     ? HugeIcons.strokeRoundedLock
                     : selected
                         ? HugeIcons.strokeRoundedCheckmarkCircle02
@@ -537,8 +630,9 @@ class _SharePopupScreenState extends State<SharePopupScreen>
   String _meta(MediaItem item) {
     final parts = <String>[item.type.toUpperCase()];
     if (item.qualityLabel != null) parts.add(item.qualityLabel!);
-    if (item.size != null && item.size! > 0)
+    if (item.size != null && item.size! > 0) {
       parts.add(_formatBytes(item.size!));
+    }
     if (item.durationSeconds != null) {
       parts.add(_formatDuration(item.durationSeconds!));
     }
@@ -617,8 +711,10 @@ class _ManualLinkInputState extends State<_ManualLinkInput> {
             onSubmitted: widget.onSubmit,
             decoration: InputDecoration(
               hintText: 'Paste a link to scan',
-              prefixIcon: HugeIcon(icon: HugeIcons.strokeRoundedLink01,
-                  size: 18, color: palette.mutedForeground),
+              prefixIcon: HugeIcon(
+                  icon: HugeIcons.strokeRoundedLink01,
+                  size: 18,
+                  color: palette.mutedForeground),
             ),
           ),
         ),
@@ -632,8 +728,9 @@ class _ManualLinkInputState extends State<_ManualLinkInput> {
               _controller.text = text;
             }
           },
-          icon:
-              HugeIcon(icon: HugeIcons.strokeRoundedClipboard, color: palette.mutedForeground),
+          icon: HugeIcon(
+              icon: HugeIcons.strokeRoundedClipboard,
+              color: palette.mutedForeground),
         ),
         FilledButton(
           onPressed: () => widget.onSubmit(_controller.text),

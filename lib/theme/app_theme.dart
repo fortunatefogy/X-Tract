@@ -170,36 +170,36 @@ class AppPalette {
   final Color destructive;
 
   static AppPalette get light => AppPalette(
-    background: const Color(0xFFF6F7FA),
-    foreground: const Color(0xFF13151C),
-    card: const Color(0xFFFFFFFF),
-    cardForeground: const Color(0xFF13151C),
-    secondary: const Color(0xFFEBEDF3),
-    secondaryForeground: const Color(0xFF1D2030),
-    muted: const Color(0xFFEFF1F6),
-    mutedForeground: const Color(0xFF6A7080),
-    accent: AppColors.primarySoft,
-    accentForeground: AppColors.primarySoftForeground,
-    border: const Color(0xFFE2E5ED),
-    input: const Color(0xFFEFF1F6),
-    destructive: const Color(0xFFE5484D),
-  );
+        background: const Color(0xFFF6F7FA),
+        foreground: const Color(0xFF13151C),
+        card: const Color(0xFFFFFFFF),
+        cardForeground: const Color(0xFF13151C),
+        secondary: const Color(0xFFEBEDF3),
+        secondaryForeground: const Color(0xFF1D2030),
+        muted: const Color(0xFFEFF1F6),
+        mutedForeground: const Color(0xFF6A7080),
+        accent: AppColors.primarySoft,
+        accentForeground: AppColors.primarySoftForeground,
+        border: const Color(0xFFE2E5ED),
+        input: const Color(0xFFEFF1F6),
+        destructive: const Color(0xFFE5484D),
+      );
 
   static AppPalette get dark => AppPalette(
-    background: const Color(0xFF0F1017),
-    foreground: const Color(0xFFF2F3F7),
-    card: const Color(0xFF171922),
-    cardForeground: const Color(0xFFF2F3F7),
-    secondary: const Color(0xFF232633),
-    secondaryForeground: const Color(0xFFF2F3F7),
-    muted: const Color(0xFF1C1F2A),
-    mutedForeground: const Color(0xFF9AA1B2),
-    accent: AppAccent.current.accentDark,
-    accentForeground: AppAccent.current.accentDarkForeground,
-    border: const Color(0xFF2A2D3A),
-    input: const Color(0xFF1C1F2A),
-    destructive: const Color(0xFFFF8A8E),
-  );
+        background: const Color(0xFF0F1017),
+        foreground: const Color(0xFFF2F3F7),
+        card: const Color(0xFF171922),
+        cardForeground: const Color(0xFFF2F3F7),
+        secondary: const Color(0xFF232633),
+        secondaryForeground: const Color(0xFFF2F3F7),
+        muted: const Color(0xFF1C1F2A),
+        mutedForeground: const Color(0xFF9AA1B2),
+        accent: AppAccent.current.accentDark,
+        accentForeground: AppAccent.current.accentDarkForeground,
+        border: const Color(0xFF2A2D3A),
+        input: const Color(0xFF1C1F2A),
+        destructive: const Color(0xFFFF8A8E),
+      );
 }
 
 class AppRadius {
@@ -336,8 +336,8 @@ class AppTheme {
       bodyLarge: AppText.body(16, color: palette.foreground),
       bodyMedium: AppText.body(14, color: palette.foreground),
       bodySmall: AppText.body(12, color: palette.mutedForeground),
-      labelLarge: AppText.body(14,
-          weight: FontWeight.w700, color: palette.foreground),
+      labelLarge:
+          AppText.body(14, weight: FontWeight.w700, color: palette.foreground),
       labelMedium: AppText.body(12,
           weight: FontWeight.w600, color: palette.mutedForeground),
       labelSmall: AppText.label(11, color: palette.mutedForeground),
@@ -360,7 +360,7 @@ class AppTheme {
       visualDensity: VisualDensity.standard,
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
           TargetPlatform.fuchsia: FadeForwardsPageTransitionsBuilder(),
           TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
           TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
@@ -442,7 +442,8 @@ class AppTheme {
         backgroundColor: isDark ? palette.card : AppColors.ink,
         contentTextStyle: AppText.body(13,
             color: isDark ? palette.foreground : AppColors.white),
-        actionTextColor: isDark ? AppColors.forestAccent : AppColors.primarySoft,
+        actionTextColor:
+            isDark ? AppColors.forestAccent : AppColors.primarySoft,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.inner),
         ),

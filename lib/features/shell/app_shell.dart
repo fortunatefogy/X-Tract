@@ -93,24 +93,35 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 840;
+    final body = AnimatedTabView(
+      index: _index,
+      children: [
+        _loaded.contains(0)
+            ? HomeScreen(onOpenTab: _openTab)
+            : const SizedBox.shrink(),
+        _loaded.contains(1) ? const DownloadsScreen() : const SizedBox.shrink(),
+        _loaded.contains(2)
+            ? LibraryScreen(isActive: _index == _libraryTab)
+            : const SizedBox.shrink(),
+        _loaded.contains(3) ? const SettingsScreen() : const SizedBox.shrink(),
+      ],
+    );
+    if (wide) {
+      return Scaffold(
+        body: Row(
+          children: [
+            SafeArea(
+              right: false,
+              child: CometSideBar(index: _index, onTap: _openTab),
+            ),
+            Expanded(child: body),
+          ],
+        ),
+      );
+    }
     return Scaffold(
-      body: AnimatedTabView(
-        index: _index,
-        children: [
-          _loaded.contains(0)
-              ? HomeScreen(onOpenTab: _openTab)
-              : const SizedBox.shrink(),
-          _loaded.contains(1)
-              ? const DownloadsScreen()
-              : const SizedBox.shrink(),
-          _loaded.contains(2)
-              ? LibraryScreen(isActive: _index == _libraryTab)
-              : const SizedBox.shrink(),
-          _loaded.contains(3)
-              ? const SettingsScreen()
-              : const SizedBox.shrink(),
-        ],
-      ),
+      body: body,
       bottomNavigationBar: CometBottomBar(
         index: _index,
         onTap: _openTab,
@@ -157,9 +168,21 @@ class _CometBottomBarState extends State<CometBottomBar> {
 
   static const _items = <(List<List<dynamic>>, List<List<dynamic>>, String)>[
     (HugeIcons.strokeRoundedHome01, HugeIcons.strokeRoundedHome02, 'Home'),
-    (HugeIcons.strokeRoundedDownload02, HugeIcons.strokeRoundedDownload01, 'Downloads'),
-    (HugeIcons.strokeRoundedFolder01, HugeIcons.strokeRoundedFolder02, 'Library'),
-    (HugeIcons.strokeRoundedSettings01, HugeIcons.strokeRoundedSettings02, 'Settings'),
+    (
+      HugeIcons.strokeRoundedDownload02,
+      HugeIcons.strokeRoundedDownload01,
+      'Downloads'
+    ),
+    (
+      HugeIcons.strokeRoundedFolder01,
+      HugeIcons.strokeRoundedFolder02,
+      'Library'
+    ),
+    (
+      HugeIcons.strokeRoundedSettings01,
+      HugeIcons.strokeRoundedSettings02,
+      'Settings'
+    ),
   ];
 
   @override
@@ -194,6 +217,98 @@ class _CometBottomBarState extends State<CometBottomBar> {
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class CometSideBar extends StatefulWidget {
+  const CometSideBar({
+    super.key,
+    required this.index,
+    required this.onTap,
+  });
+
+  final int index;
+  final ValueChanged<int> onTap;
+
+  @override
+  State<CometSideBar> createState() => _CometSideBarState();
+}
+
+class _CometSideBarState extends State<CometSideBar> {
+  int _activeDownloads = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    DownloadService.instance.addListener(_onDownloadsChanged);
+  }
+
+  @override
+  void dispose() {
+    DownloadService.instance.removeListener(_onDownloadsChanged);
+    super.dispose();
+  }
+
+  void _onDownloadsChanged() {
+    final count = DownloadService.instance.activeCount;
+    if (!mounted || count == _activeDownloads) return;
+    _activeDownloads = count;
+    setState(() {});
+  }
+
+  static const _items = <(List<List<dynamic>>, List<List<dynamic>>, String)>[
+    (HugeIcons.strokeRoundedHome01, HugeIcons.strokeRoundedHome02, 'Home'),
+    (
+      HugeIcons.strokeRoundedDownload02,
+      HugeIcons.strokeRoundedDownload01,
+      'Downloads'
+    ),
+    (
+      HugeIcons.strokeRoundedFolder01,
+      HugeIcons.strokeRoundedFolder02,
+      'Library'
+    ),
+    (
+      HugeIcons.strokeRoundedSettings01,
+      HugeIcons.strokeRoundedSettings02,
+      'Settings'
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final activeDownloads = DownloadService.instance.activeCount;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+      child: Container(
+        width: 84,
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: palette.card,
+          borderRadius: BorderRadius.circular(AppRadius.card),
+          border: Border.all(color: palette.border),
+          boxShadow: AppShadow.floating,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            for (var i = 0; i < _items.length; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: _NavItem(
+                  icon: _items[i].$1,
+                  activeIcon: _items[i].$2,
+                  label: _items[i].$3,
+                  selected: widget.index == i,
+                  badge: i == 1 ? activeDownloads : 0,
+                  onTap: () => widget.onTap(i),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -247,8 +362,8 @@ class _NavItem extends StatelessWidget {
                       color: selected ? palette.accent : Colors.transparent,
                       borderRadius: BorderRadius.circular(11),
                     ),
-                    child: HugeIcon(icon: 
-                      selected ? activeIcon : icon,
+                    child: HugeIcon(
+                      icon: selected ? activeIcon : icon,
                       size: 19,
                       color: color,
                     ),

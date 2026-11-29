@@ -1,8 +1,10 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+
+import 'persistence/json_file_store.dart';
+import 'settings_service.dart';
 
 class HistoryEntry {
   const HistoryEntry({
@@ -50,19 +52,22 @@ class HistoryEntry {
         url: json['url'] as String? ?? '',
         title: json['title'] as String? ?? '',
         thumbnail: json['thumbnail'] as String?,
-        visitedAt:
-            DateTime.tryParse(json['visited_at'] as String? ?? '') ??
-                DateTime.now(),
+        visitedAt: DateTime.tryParse(json['visited_at'] as String? ?? '') ??
+            DateTime.now(),
         visitCount: (json['visit_count'] as num?)?.toInt() ?? 1,
       );
 }
 
 class HistoryService extends ChangeNotifier {
-  HistoryService._();
+  HistoryService._() {
+    _store = JsonFileStore(_storeFile);
+  }
 
   static final HistoryService instance = HistoryService._();
 
   static const _maxEntries = 300;
+
+  late final JsonFileStore _store;
 
   final List<HistoryEntry> _entries = [];
   bool _initialized = false;
@@ -83,20 +88,15 @@ class HistoryService extends ChangeNotifier {
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
-    try {
-      final file = await _storeFile();
-      if (await file.exists()) {
-        final decoded = jsonDecode(await file.readAsString());
-        if (decoded is List) {
-          for (final raw in decoded.whereType<Map>()) {
-            final entry = HistoryEntry.fromJson(
-              Map<String, dynamic>.from(raw),
-            );
-            if (entry.url.isNotEmpty) _entries.add(entry);
-          }
-        }
+    final decoded = await _store.readList();
+    if (decoded != null) {
+      for (final raw in decoded.whereType<Map>()) {
+        final entry = HistoryEntry.fromJson(
+          Map<String, dynamic>.from(raw),
+        );
+        if (entry.url.isNotEmpty) _entries.add(entry);
       }
-    } catch (_) {}
+    }
     _entries.sort((a, b) => b.visitedAt.compareTo(a.visitedAt));
     notifyListeners();
   }
@@ -106,12 +106,15 @@ class HistoryService extends ChangeNotifier {
     String? title,
     String? thumbnail,
   }) async {
+    if (SettingsService.instance.incognito) return;
     final normalized = url.trim();
     if (normalized.isEmpty) return;
     final uri = Uri.tryParse(normalized);
     if (uri == null || !{'http', 'https'}.contains(uri.scheme)) return;
-    final existingIndex = _entries.indexWhere((entry) => entry.url == normalized);
-    final existing = existingIndex >= 0 ? _entries.removeAt(existingIndex) : null;
+    final existingIndex =
+        _entries.indexWhere((entry) => entry.url == normalized);
+    final existing =
+        existingIndex >= 0 ? _entries.removeAt(existingIndex) : null;
     final cleanTitle = title?.trim();
     final entry = HistoryEntry(
       id: existing?.id ??
@@ -169,18 +172,37 @@ class HistoryService extends ChangeNotifier {
     await _save();
   }
 
+  List<Map<String, dynamic>> exportBackup() =>
+      [for (final entry in _entries) entry.toJson()];
+
+  Future<int> importBackup(List<dynamic> raw) async {
+    var added = 0;
+    for (final item in raw.whereType<Map>()) {
+      final entry = HistoryEntry.fromJson(Map<String, dynamic>.from(item));
+      if (entry.url.isEmpty) continue;
+      if (_entries.any((existing) => existing.id == entry.id)) continue;
+      _entries.add(entry);
+      added++;
+    }
+    if (added == 0) return 0;
+    if (_entries.length > _maxEntries) {
+      _entries.removeRange(_maxEntries, _entries.length);
+    }
+    _entries.sort((a, b) => b.visitedAt.compareTo(a.visitedAt));
+    notifyListeners();
+    await _save();
+    return added;
+  }
+
   Future<File> _storeFile() async {
     final support = await getApplicationSupportDirectory();
     return File('${support.path}/linky_history.json');
   }
 
   Future<void> _save() async {
-    try {
-      final file = await _storeFile();
-      await file.parent.create(recursive: true);
-      await file.writeAsString(
-        jsonEncode([for (final entry in _entries) entry.toJson()]),
-      );
-    } catch (_) {}
+    await _store.write({
+      'version': 1,
+      'entries': [for (final entry in _entries) entry.toJson()],
+    });
   }
 }

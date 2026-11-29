@@ -227,6 +227,27 @@ class LibraryFolders extends ChangeNotifier {
     }
   }
 
+  Future<List<String>> exportBackup() async =>
+      [for (final folder in await all()) folder.relativePath];
+
+  Future<int> importBackup(List<dynamic> raw) async {
+    var created = 0;
+    final paths = raw
+        .whereType<String>()
+        .map(normalize)
+        .where((path) => path.isNotEmpty)
+        .toList(growable: false)
+      ..sort((a, b) => _depth(a).compareTo(_depth(b)));
+    for (final path in paths) {
+      final directory = await _resolve(path);
+      if (await directory.exists()) continue;
+      await directory.create(recursive: true);
+      created++;
+    }
+    if (created > 0) notifyListeners();
+    return created;
+  }
+
   static String _join(String parent, String name) =>
       parent.isEmpty ? name : '$parent/$name';
 

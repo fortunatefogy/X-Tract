@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'settings_service.dart';
+
 class PlaybackPositionService {
   PlaybackPositionService._();
 
@@ -55,6 +57,7 @@ class PlaybackPositionService {
   }
 
   Future<void> _persist() async {
+    if (SettingsService.instance.incognito) return;
     try {
       final file = await _storeFile();
       await file.parent.create(recursive: true);

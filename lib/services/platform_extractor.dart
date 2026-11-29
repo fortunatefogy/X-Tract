@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/media_item.dart';
+import '../models/playlist_entry.dart';
+import 'detection_log_service.dart';
 
 /// Calls the yt-dlp engine packaged inside Comet's Android application.
 class PlatformExtractor {
@@ -86,12 +88,107 @@ class PlatformExtractor {
     ).timeout(const Duration(seconds: 90));
     if (raw == null || raw.isEmpty) return const [];
     final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    if (decoded['engine_rolled_back'] == true) {
+      DetectionLogService.instance.log(
+        'engine',
+        'rolled back',
+        pageUrl,
+        detail: 'The downloaded engine failed repeatedly and was reverted.',
+      );
+    }
     final media = decoded['media'];
     if (media is! List) return const [];
     return media
         .whereType<Map>()
         .map((item) => MediaItem.fromJson(Map<String, dynamic>.from(item)))
         .toList();
+  }
+
+  Future<void> tagAudio(String path, Map<String, dynamic> metadata) async {
+    await _channel.invokeMethod<void>('tagAudio', {
+      'path': path,
+      'metadata': jsonEncode(metadata),
+    }).timeout(const Duration(seconds: 60));
+  }
+
+  Future<bool> isOnWifi() async {
+    try {
+      return await _channel.invokeMethod<bool>('isOnWifi') ?? false;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<PlaylistResult> extractPlaylist(
+    String pageUrl, {
+    String cookieText = '',
+  }) async {
+    final raw = await _channel.invokeMethod<String>(
+      'extractPlaylist',
+      {'url': pageUrl, 'cookieText': cookieText},
+    ).timeout(const Duration(minutes: 3));
+    if (raw == null || raw.isEmpty) {
+      return const PlaylistResult(title: 'Playlist', entries: []);
+    }
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      return const PlaylistResult(title: 'Playlist', entries: []);
+    }
+    final entries = (decoded['entries'] as List? ?? const [])
+        .whereType<Map>()
+        .map((item) => PlaylistEntry.fromJson(
+              Map<String, dynamic>.from(item),
+            ))
+        .where((entry) => entry.url.isNotEmpty)
+        .toList(growable: false);
+    return PlaylistResult(
+      title: decoded['title'] as String? ?? 'Playlist',
+      entries: entries,
+    );
+  }
+
+  Future<Map<String, dynamic>> engineInfo() async {
+    final raw = await _channel
+        .invokeMethod<String>('engineInfo')
+        .timeout(const Duration(seconds: 20));
+    return _decodeEngineResult(raw);
+  }
+
+  Future<Map<String, dynamic>> latestEngineVersion({
+    String channel = 'stable',
+  }) async {
+    final raw = await _channel.invokeMethod<String>(
+      'latestEngineVersion',
+      {'channel': channel},
+    ).timeout(const Duration(seconds: 30));
+    return _decodeEngineResult(raw);
+  }
+
+  Future<Map<String, dynamic>> updateEngine({String channel = 'stable'}) async {
+    final raw = await _channel.invokeMethod<String>(
+      'updateEngine',
+      {'channel': channel},
+    ).timeout(const Duration(minutes: 3));
+    return _decodeEngineResult(raw);
+  }
+
+  Future<Map<String, dynamic>> rollbackEngine() async {
+    final raw = await _channel
+        .invokeMethod<String>('rollbackEngine')
+        .timeout(const Duration(seconds: 30));
+    return _decodeEngineResult(raw);
+  }
+
+  Map<String, dynamic> _decodeEngineResult(String? raw) {
+    if (raw == null || raw.isEmpty) {
+      throw const FormatException('The extractor engine returned no data.');
+    }
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw const FormatException(
+          'The extractor engine returned invalid data.');
+    }
+    return Map<String, dynamic>.from(decoded);
   }
 
   Future<File> download({

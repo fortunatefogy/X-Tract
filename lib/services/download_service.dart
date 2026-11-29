@@ -7,17 +7,23 @@ import 'package:background_downloader/background_downloader.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../models/download_options.dart';
+import '../models/media_chapter.dart';
 import '../models/media_item.dart';
 import 'chunked_downloader.dart';
 import 'dash_downloader.dart';
 import 'device_resources.dart';
+import 'download_archive_service.dart';
+import 'filename_template.dart';
 import 'hls_downloader.dart';
 import 'library_folders.dart';
 import 'media_downloader.dart';
 import 'notification_service.dart';
 import 'platform_extractor.dart';
+import 'webdav_service.dart';
 import 'post_processor.dart';
 import 'settings_service.dart';
+import 'site_rules_service.dart';
 import 'storage_service.dart';
 
 enum DownloadState {
@@ -61,6 +67,15 @@ class DownloadRecord {
     this.fallbackAttempted = false,
     this.requiresExtractor = false,
     this.isLive = false,
+    this.preferredHeight,
+    this.audioOnly = false,
+    this.separateAudio = false,
+    this.wifiOnly = false,
+    this.priority = 5,
+    this.scheduledAt,
+    this.chapters = const [],
+    this.thumbnail,
+    this.uploader,
     this.folder,
   });
 
@@ -86,6 +101,30 @@ class DownloadRecord {
   final bool requiresExtractor;
   final bool isLive;
 
+  /// Requested HLS height when the source exposes a master playlist.
+  final int? preferredHeight;
+
+  /// Extract audio from this download even when the global setting is off.
+  final bool audioOnly;
+
+  /// Keep the video and also save a separate M4A audio file.
+  final bool separateAudio;
+
+  /// Hold this task until Wi-Fi is available.
+  final bool wifiOnly;
+
+  /// Queue priority: 0 is highest, 10 is lowest.
+  final int priority;
+
+  /// Do not start before this time.
+  final DateTime? scheduledAt;
+
+  /// Chapter markers exposed by the extractor.
+  final List<MediaChapter> chapters;
+
+  final String? thumbnail;
+  final String? uploader;
+
   /// Relative library folder for this download, or null for the root.
   final String? folder;
 
@@ -101,6 +140,15 @@ class DownloadRecord {
     Map<String, String>? requestHeaders,
     bool? fallbackAttempted,
     bool? isLive,
+    int? preferredHeight,
+    bool? audioOnly,
+    bool? separateAudio,
+    bool? wifiOnly,
+    int? priority,
+    DateTime? scheduledAt,
+    List<MediaChapter>? chapters,
+    String? thumbnail,
+    String? uploader,
     Object? folder = _unset,
   }) =>
       DownloadRecord(
@@ -126,6 +174,15 @@ class DownloadRecord {
         fallbackAttempted: fallbackAttempted ?? this.fallbackAttempted,
         requiresExtractor: requiresExtractor,
         isLive: isLive ?? this.isLive,
+        preferredHeight: preferredHeight ?? this.preferredHeight,
+        audioOnly: audioOnly ?? this.audioOnly,
+        separateAudio: separateAudio ?? this.separateAudio,
+        wifiOnly: wifiOnly ?? this.wifiOnly,
+        priority: priority ?? this.priority,
+        scheduledAt: scheduledAt ?? this.scheduledAt,
+        chapters: chapters ?? this.chapters,
+        thumbnail: thumbnail ?? this.thumbnail,
+        uploader: uploader ?? this.uploader,
         folder: identical(folder, _unset) ? this.folder : folder as String?,
       );
 
@@ -141,6 +198,7 @@ class DownloadRecord {
         audioMimeType: audioMimeType,
         requestHeaders: requestHeaders,
         requiresExtractor: requiresExtractor,
+        height: preferredHeight,
       );
 
   Map<String, dynamic> toJson() => {
@@ -168,6 +226,15 @@ class DownloadRecord {
         'fallbackAttempted': fallbackAttempted,
         'requiresExtractor': requiresExtractor,
         'isLive': isLive,
+        'preferredHeight': preferredHeight,
+        'audioOnly': audioOnly,
+        'separateAudio': separateAudio,
+        'wifiOnly': wifiOnly,
+        'priority': priority,
+        'scheduledAt': scheduledAt?.toIso8601String(),
+        'chapters': [for (final chapter in chapters) chapter.toJson()],
+        'thumbnail': thumbnail,
+        'uploader': uploader,
         'folder': folder,
       };
 
@@ -198,11 +265,34 @@ class DownloadRecord {
         fallbackAttempted: json['fallbackAttempted'] as bool? ?? false,
         requiresExtractor: json['requiresExtractor'] as bool? ?? false,
         isLive: json['isLive'] as bool? ?? false,
+        preferredHeight: (json['preferredHeight'] as num?)?.toInt(),
+        audioOnly: json['audioOnly'] as bool? ?? false,
+        separateAudio: json['separateAudio'] as bool? ?? false,
+        wifiOnly: json['wifiOnly'] as bool? ?? false,
+        priority: ((json['priority'] as num?)?.toInt() ?? 5).clamp(0, 10),
+        scheduledAt: DateTime.tryParse(json['scheduledAt'] as String? ?? ''),
+        chapters: (json['chapters'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => MediaChapter.fromJson(
+                  Map<String, dynamic>.from(item),
+                ))
+            .toList(growable: false),
+        thumbnail: json['thumbnail'] as String?,
+        uploader: json['uploader'] as String?,
         folder: json['folder'] as String?,
       );
 }
 
 const _unset = Object();
+
+class DuplicateDownloadException implements Exception {
+  const DuplicateDownloadException(this.title);
+
+  final String title;
+
+  @override
+  String toString() => '"$title" is already in the download archive.';
+}
 
 class DownloadService extends ChangeNotifier {
   DownloadService._();
@@ -227,6 +317,8 @@ class DownloadService extends ChangeNotifier {
   StreamSubscription<TaskUpdate>? _updates;
   Timer? _persistTimer;
   Timer? _resourceRetry;
+  Timer? _wifiRetry;
+  Timer? _scheduleTimer;
   final _resourceBlocked = <String>{};
   int _starting = 0;
   bool _initialized = false;
@@ -236,6 +328,19 @@ class DownloadService extends ChangeNotifier {
   DateTime _lastNotify = DateTime.fromMillisecondsSinceEpoch(0);
 
   bool get isAvailable => _available;
+
+  List<String> get pendingIds => List.unmodifiable(_pending);
+
+  void moveQueued(String taskId, int delta) {
+    final index = _pending.indexOf(taskId);
+    if (index < 0) return;
+    final target = (index + delta).clamp(0, _pending.length - 1);
+    if (target == index) return;
+    final id = _pending.removeAt(index);
+    _pending.insert(target, id);
+    _notify(force: true);
+    _schedulePersist();
+  }
 
   List<DownloadRecord> get records {
     final list = _records.values.toList();
@@ -295,8 +400,15 @@ class DownloadService extends ChangeNotifier {
     MediaItem item, {
     Map<String, String> extraHeaders = const {},
     String? folder,
+    DownloadOptions? options,
+    bool allowDuplicate = false,
   }) async {
     await init();
+    await DownloadArchiveService.instance.init();
+    if (!allowDuplicate &&
+        DownloadArchiveService.instance.contains(item.url, item.formatId)) {
+      throw DuplicateDownloadException(_displayTitle(item));
+    }
     if (!item.isDownloadable) {
       throw StateError('This item does not expose a downloadable media file.');
     }
@@ -310,11 +422,27 @@ class DownloadService extends ChangeNotifier {
       headers['User-Agent'] = 'Comet/0.1 (Android)';
     }
 
+    final rule = SiteRulesService.instance.ruleFor(
+      item.sourcePage ?? item.url,
+    );
+    if (rule != null &&
+        (!rule.allowsType(item.type) || !rule.passesSize(item.size))) {
+      throw StateError('This media is blocked by the site rule.');
+    }
+    final explicitFolder = options?.folder ?? folder ?? rule?.folder;
     final cleanFolder = LibraryFolders.normalize(
-      folder ?? SettingsService.instance.downloadFolder,
+      explicitFolder ??
+          (SettingsService.instance.autoFolderMode == 'off'
+              ? SettingsService.instance.downloadFolder
+              : _autoFolderFor(item)),
     );
     final targetFolder = cleanFolder.isEmpty ? null : cleanFolder;
-    final filename = await _uniqueFilename(item, targetFolder);
+    final template = options?.filenameTemplate ?? '';
+    final filename = await _uniqueFilename(
+      item,
+      targetFolder,
+      template.trim().isEmpty ? null : FilenameTemplate.render(template, item),
+    );
     final taskId =
         '${DateTime.now().microsecondsSinceEpoch}-${_random.nextInt(1 << 20)}';
     final title = _displayTitle(item);
@@ -334,6 +462,15 @@ class DownloadService extends ChangeNotifier {
       mimeType: item.mimeType,
       requestHeaders: headers,
       requiresExtractor: item.requiresExtractor,
+      preferredHeight: item.height,
+      audioOnly: options?.audioOnly ?? false,
+      separateAudio: options?.separateAudio ?? false,
+      wifiOnly: options?.wifiOnly ?? false,
+      priority: (options?.priority ?? 5).clamp(0, 10),
+      scheduledAt: options?.scheduledAt,
+      chapters: item.chapters,
+      thumbnail: item.thumbnail,
+      uploader: item.uploader,
       folder: targetFolder,
     );
     _records[taskId] = record;
@@ -378,8 +515,7 @@ class DownloadService extends ChangeNotifier {
     final cleanFolder = LibraryFolders.normalize(
       folder ?? SettingsService.instance.downloadFolder,
     );
-    final taskId =
-        'capture-${DateTime.now().microsecondsSinceEpoch}-'
+    final taskId = 'capture-${DateTime.now().microsecondsSinceEpoch}-'
         '${_random.nextInt(1 << 20)}';
     var size = 0;
     try {
@@ -388,8 +524,9 @@ class DownloadService extends ChangeNotifier {
     final record = DownloadRecord(
       taskId: taskId,
       url: file.uri.toString(),
-      filename:
-          file.uri.pathSegments.isEmpty ? file.path : file.uri.pathSegments.last,
+      filename: file.uri.pathSegments.isEmpty
+          ? file.path
+          : file.uri.pathSegments.last,
       title: title,
       type: type,
       createdAt: DateTime.now(),
@@ -487,6 +624,12 @@ class DownloadService extends ChangeNotifier {
       media,
       extraHeaders: record.requestHeaders,
       folder: record.folder ?? '',
+      options: DownloadOptions(
+        audioOnly: record.audioOnly,
+        separateAudio: record.separateAudio,
+        wifiOnly: record.wifiOnly,
+        priority: record.priority,
+      ),
     );
   }
 
@@ -563,6 +706,11 @@ class DownloadService extends ChangeNotifier {
           if (!record.state.isFinal) record.toJson(),
       ]);
 
+  String exportHistory() => jsonEncode([
+        for (final record in records)
+          if (record.state == DownloadState.complete) record.toJson(),
+      ]);
+
   Future<int> importQueuedTasks(String raw) async {
     final decoded = jsonDecode(raw);
     if (decoded is! List) {
@@ -633,6 +781,8 @@ class DownloadService extends ChangeNotifier {
         updates: Updates.statusAndProgress,
         retries: 3,
         allowPause: true,
+        requiresWiFi: record.wifiOnly,
+        priority: record.priority,
         displayName: record.title,
         metaData: jsonEncode({'title': record.title, 'type': record.type}),
       );
@@ -768,8 +918,63 @@ class DownloadService extends ChangeNotifier {
     }
   }
 
+  void _scheduleQueuedRetry() {
+    if (_scheduleTimer?.isActive == true) return;
+    _scheduleTimer = Timer(const Duration(seconds: 30), () {
+      _scheduleTimer = null;
+      final now = DateTime.now();
+      for (final record in _records.values) {
+        if (record.state == DownloadState.queued &&
+            record.scheduledAt != null &&
+            !record.scheduledAt!.isAfter(now) &&
+            !_pending.contains(record.taskId)) {
+          _pending.add(record.taskId);
+        }
+      }
+      _pumpQueue();
+    });
+  }
+
+  void _scheduleWifiRetry() {
+    if (_wifiRetry?.isActive == true) return;
+    _wifiRetry = Timer(const Duration(seconds: 15), () {
+      _wifiRetry = null;
+      for (final record in _records.values) {
+        if (record.wifiOnly &&
+            record.state == DownloadState.queued &&
+            !_pending.contains(record.taskId)) {
+          _pending.add(record.taskId);
+        }
+      }
+      _pumpQueue();
+    });
+  }
+
   Future<void> _startQueued(DownloadRecord record) async {
     final id = record.taskId;
+    final scheduled = record.scheduledAt;
+    if (scheduled != null && scheduled.isAfter(DateTime.now())) {
+      final current = _records[id];
+      if (current == null || current.state.isFinal) return;
+      _records[id] = current.copyWith(
+        state: DownloadState.queued,
+        error: 'Scheduled for ${scheduled.toLocal()}',
+      );
+      _notify(force: true);
+      _scheduleQueuedRetry();
+      return;
+    }
+    if (record.wifiOnly && !await PlatformExtractor().isOnWifi()) {
+      final current = _records[id];
+      if (current == null || current.state.isFinal) return;
+      _records[id] = current.copyWith(
+        state: DownloadState.queued,
+        error: 'Waiting for Wi-Fi.',
+      );
+      _notify(force: true);
+      _scheduleWifiRetry();
+      return;
+    }
     final block = await _resourceBlock(record);
     if (block != null) {
       final current = _records[id];
@@ -920,6 +1125,7 @@ class DownloadService extends ChangeNotifier {
               isCancelled: () => handle.stopRequested,
               audioOnly: SettingsService.instance.audioOnlyDownloads,
               onLiveDetected: () => _markLive(id),
+              preferredHeight: record.preferredHeight,
               onProgress: (completed, total) {
                 final current = _records[id];
                 if (current == null) return;
@@ -971,6 +1177,7 @@ class DownloadService extends ChangeNotifier {
               audioOnly: SettingsService.instance.audioOnlyDownloads,
               onLiveDetected: () => _markLive(id),
               preferredFormatId: record.formatId,
+              preferredHeight: record.preferredHeight,
               onProgress: (completed, total) {
                 final current = _records[id];
                 if (current == null) return;
@@ -1229,7 +1436,12 @@ class DownloadService extends ChangeNotifier {
     String? warning,
   ) async {
     try {
-      final processed = await _postProcessor.process(file, type: record.type);
+      final processed = await _postProcessor.process(
+        file,
+        type: record.type,
+        audioOnly: record.audioOnly,
+        separateAudio: record.separateAudio,
+      );
       final warnings = <String>[
         if (warning != null && warning.isNotEmpty) warning,
         if (processed.warning != null && processed.warning!.isNotEmpty)
@@ -1244,10 +1456,85 @@ class DownloadService extends ChangeNotifier {
           warnings.add('Could not copy the file to public Downloads.');
         }
       }
+      if (SettingsService.instance.embedMediaTags &&
+          _isAudioPath(processed.file.path)) {
+        try {
+          await PlatformExtractor().tagAudio(processed.file.path, {
+            'title': record.title,
+            'uploader': record.uploader,
+            'sourcePage': record.sourcePage,
+            'thumbnail': record.thumbnail,
+          });
+        } catch (_) {
+          warnings.add('Could not embed audio tags.');
+        }
+      }
+      await _writeSidecar(record, processed.file);
+      unawaited(_archiveRecord(record, processed.file));
+      if (SettingsService.instance.webDavEnabled) {
+        unawaited(
+          Future<void>.delayed(
+            const Duration(seconds: 2),
+            () => _uploadToCloud(record, processed.file),
+          ),
+        );
+      }
       return (processed.file, warnings.isEmpty ? null : warnings.join(' '));
     } catch (_) {
       return (file, warning);
     }
+  }
+
+  Future<void> _archiveRecord(DownloadRecord record, File file) async {
+    try {
+      final hash = await DownloadArchiveService.instance.hashFile(file.path);
+      final duplicate = await DownloadArchiveService.instance.record(
+        url: record.url,
+        formatId: record.formatId,
+        title: record.title,
+        path: file.path,
+        hash: hash,
+      );
+      if (duplicate == null || duplicate == file.path) return;
+      final current = _records[record.taskId];
+      if (current == null) return;
+      final name = File(duplicate).uri.pathSegments.last;
+      final note = 'Identical content is already saved as "$name".';
+      if (current.error?.contains(note) == true) return;
+      _records[record.taskId] = current.copyWith(
+        error: current.error == null || current.error!.isEmpty
+            ? note
+            : '${current.error} $note',
+      );
+      _notify(force: true);
+      _schedulePersist();
+    } catch (_) {}
+  }
+
+  Future<void> _uploadToCloud(DownloadRecord record, File file) async {
+    try {
+      await WebDavService.instance.upload(file);
+    } catch (error) {
+      final current = _records[record.taskId];
+      if (current == null) return;
+      final note = 'Cloud upload failed: $error';
+      if (current.error?.contains(note) == true) return;
+      _records[record.taskId] = current.copyWith(
+        error: current.error == null || current.error!.isEmpty
+            ? note
+            : '${current.error} $note',
+      );
+      _notify(force: true);
+      _schedulePersist();
+    }
+  }
+
+  Future<void> _writeSidecar(DownloadRecord record, File file) async {
+    try {
+      final data = Map<String, dynamic>.from(record.toJson());
+      data['filePath'] = file.path;
+      await File('${file.path}.linky.json').writeAsString(jsonEncode(data));
+    } catch (_) {}
   }
 
   Future<void> _reconcile() async {
@@ -1355,9 +1642,15 @@ class DownloadService extends ChangeNotifier {
     return '${directory.path}${Platform.pathSeparator}${record.filename}';
   }
 
-  Future<String> _uniqueFilename(MediaItem item, [String? folder]) async {
+  Future<String> _uniqueFilename(
+    MediaItem item, [
+    String? folder,
+    String? baseOverride,
+  ]) async {
     final directory = await _directory(folder);
-    final base = MediaDownloader.sanitizeFilename(_baseName(item));
+    final base = MediaDownloader.sanitizeFilename(
+      baseOverride?.trim().isNotEmpty == true ? baseOverride! : _baseName(item),
+    );
     final name = _ensureExtension(base, item);
     final reserved = _records.values
         .where((record) => record.state.isActive)
@@ -1375,6 +1668,30 @@ class DownloadService extends ChangeNotifier {
     }
     return candidate;
   }
+
+  String _autoFolderFor(MediaItem item) {
+    final mode = SettingsService.instance.autoFolderMode;
+    if (mode == 'off') return '';
+    final host = normalizeHost(item.sourcePage ?? item.url);
+    final site = host.isEmpty ? 'Other' : host;
+    final type = switch (item.type) {
+      'video' => 'Videos',
+      'audio' => 'Audio',
+      'image' => 'Images',
+      'document' => 'Documents',
+      'subtitle' => 'Subtitles',
+      _ => 'Other',
+    };
+    return switch (mode) {
+      'site' => site,
+      'type' => type,
+      _ => '$site/$type',
+    };
+  }
+
+  bool _isAudioPath(String path) => RegExp(
+        r'\.(mp3|m4a|m4b|aac|ogg|oga|opus|wav|flac|weba)$',
+      ).hasMatch(path.toLowerCase());
 
   String _baseName(MediaItem item) {
     final title = item.title?.trim();

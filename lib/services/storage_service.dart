@@ -18,8 +18,7 @@ class StorageService {
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
-    _externalDirectories =
-        await DeviceResources.instance.externalDirectories();
+    _externalDirectories = await DeviceResources.instance.externalDirectories();
   }
 
   bool get hasSdCard => _externalDirectories.length > 1;
@@ -95,6 +94,79 @@ class StorageService {
       }
     }
     return moved;
+  }
+
+  Future<List<Directory>> _temporaryDirectories() async {
+    final directories = <Directory>[];
+    try {
+      directories.add(await getTemporaryDirectory());
+    } catch (_) {}
+    try {
+      directories.add(await getApplicationCacheDirectory());
+    } catch (_) {}
+    return directories;
+  }
+
+  Future<int> temporaryBytes() async {
+    var total = 0;
+    for (final directory in await _temporaryDirectories()) {
+      if (!await directory.exists()) continue;
+      await for (final entity in directory.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (entity is! File) continue;
+        try {
+          total += await entity.length();
+        } catch (_) {}
+      }
+    }
+    return total;
+  }
+
+  Future<int> clearTemporaryFiles() async {
+    var freed = 0;
+    for (final directory in await _temporaryDirectories()) {
+      if (!await directory.exists()) continue;
+      await for (final entity in directory.list(followLinks: false)) {
+        try {
+          if (entity is File) {
+            freed += await entity.length();
+            await entity.delete();
+          } else if (entity is Directory) {
+            await for (final child in entity.list(
+              recursive: true,
+              followLinks: false,
+            )) {
+              if (child is File) freed += await child.length();
+            }
+            await entity.delete(recursive: true);
+          }
+        } catch (_) {}
+      }
+    }
+    final cutoff = DateTime.now().subtract(const Duration(hours: 1));
+    for (final directory in await sourceDirectories()) {
+      if (!await directory.exists()) continue;
+      await for (final entity in directory.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (entity is! File) continue;
+        final name = entity.path.toLowerCase();
+        if (!name.endsWith('.part') &&
+            !name.endsWith('.ytdl') &&
+            !name.endsWith('.temp')) {
+          continue;
+        }
+        try {
+          if ((await entity.lastModified()).isAfter(cutoff)) continue;
+          freed += await entity.length();
+          await entity.delete();
+        } catch (_) {}
+      }
+    }
+    return freed;
   }
 
   Future<bool> openFolder() async {

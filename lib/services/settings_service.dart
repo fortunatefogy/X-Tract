@@ -5,11 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'adblock/adblock_defaults.dart';
+import 'persistence/json_file_store.dart';
 
 class SettingsService extends ChangeNotifier {
-  SettingsService._();
+  SettingsService._() {
+    _store = JsonFileStore(_storeFile);
+  }
 
   static final SettingsService instance = SettingsService._();
+
+  late final JsonFileStore _store;
 
   static const defaultSupportedHosts = <String>{
     'youtube.com',
@@ -58,6 +63,7 @@ class SettingsService extends ChangeNotifier {
 
   ThemeMode _themeMode = ThemeMode.system;
   String _accentColor = 'violet';
+  bool _matchSystemAccent = false;
   bool _onlyPlayingVideo = true;
   bool _filterJunkMedia = true;
   bool _detectImages = true;
@@ -65,6 +71,8 @@ class SettingsService extends ChangeNotifier {
   bool _detectAudio = true;
   bool _detectDocuments = true;
   int _minMediaSizeBytes = 0;
+  int _galleryMinShortSide = 0;
+  int _galleryMaxItems = 0;
   bool _onlySupportedSites = false;
   String _supportedSitesUrl = '';
   List<String> _remoteSupportedHosts = const [];
@@ -73,15 +81,29 @@ class SettingsService extends ChangeNotifier {
   bool _remuxDownloads = false;
   bool _fastStartDownloads = false;
   bool _repairStreams = false;
+  bool _webDavEnabled = false;
+  String _webDavUrl = '';
+  String _webDavUsername = '';
+  String _webDavPassword = '';
+  String _webDavFolder = 'Linky';
+  bool _sponsorBlockEnabled = true;
+  bool _embedMediaTags = false;
   bool _audioOnlyDownloads = false;
   String _downloadLocation = 'app';
   String _downloadFolder = '';
+  String _autoFolderMode = 'off';
+  String _formatSort = 'quality';
   bool _copyToPublicDownloads = false;
   bool _desktopMode = false;
+  String _engineChannel = 'stable';
+  String _engineAutoCheck = 'off';
+  String _engineLastCheck = '';
+  bool _incognito = false;
   bool _appLockEnabled = false;
   bool _libraryLockEnabled = false;
   bool _redirectPromptEnabled = true;
   bool _blockPopups = true;
+  bool _clipboardPrompt = true;
   String _searchEngine = 'google';
   String _customSearchUrl = '';
   String _customHomeUrl = '';
@@ -99,6 +121,7 @@ class SettingsService extends ChangeNotifier {
 
   ThemeMode get themeMode => _themeMode;
   String get accentColor => _accentColor;
+  bool get matchSystemAccent => _matchSystemAccent;
   bool get onlyPlayingVideo => _onlyPlayingVideo;
   bool get filterJunkMedia => _filterJunkMedia;
   bool get detectImages => _detectImages;
@@ -106,6 +129,8 @@ class SettingsService extends ChangeNotifier {
   bool get detectAudio => _detectAudio;
   bool get detectDocuments => _detectDocuments;
   int get minMediaSizeBytes => _minMediaSizeBytes;
+  int get galleryMinShortSide => _galleryMinShortSide;
+  int get galleryMaxItems => _galleryMaxItems;
   bool get onlySupportedSites => _onlySupportedSites;
   String get supportedSitesUrl => _supportedSitesUrl;
   List<String> get remoteSupportedHosts =>
@@ -115,9 +140,18 @@ class SettingsService extends ChangeNotifier {
   bool get remuxDownloads => _remuxDownloads;
   bool get fastStartDownloads => _fastStartDownloads;
   bool get repairStreams => _repairStreams;
+  bool get webDavEnabled => _webDavEnabled;
+  String get webDavUrl => _webDavUrl;
+  String get webDavUsername => _webDavUsername;
+  String get webDavPassword => _webDavPassword;
+  String get webDavFolder => _webDavFolder;
+  bool get sponsorBlockEnabled => _sponsorBlockEnabled;
+  bool get embedMediaTags => _embedMediaTags;
   bool get audioOnlyDownloads => _audioOnlyDownloads;
   String get downloadLocation => _downloadLocation;
   String get downloadFolder => _downloadFolder;
+  String get autoFolderMode => _autoFolderMode;
+  String get formatSort => _formatSort;
   bool get copyToPublicDownloads => _copyToPublicDownloads;
   bool get desktopMode => _desktopMode;
   bool get appLockEnabled => _appLockEnabled;
@@ -125,9 +159,14 @@ class SettingsService extends ChangeNotifier {
   bool get redirectPromptEnabled => _redirectPromptEnabled;
   bool get blockPopups => _blockPopups;
   String get searchEngine => _searchEngine;
+  bool get clipboardPrompt => _clipboardPrompt;
   String get customSearchUrl => _customSearchUrl;
   String get customHomeUrl => _customHomeUrl;
   String get suggestionListUrl => _suggestionListUrl;
+  String get engineChannel => _engineChannel;
+  String get engineAutoCheck => _engineAutoCheck;
+  String get engineLastCheck => _engineLastCheck;
+  bool get incognito => _incognito;
 
   static const searchEnginePresets = <String>[
     'google',
@@ -225,6 +264,15 @@ class SettingsService extends ChangeNotifier {
     return size >= _minMediaSizeBytes;
   }
 
+  bool passesGalleryThreshold(int? width, int? height) {
+    if (_galleryMinShortSide <= 0) return true;
+    if (width == null || height == null || width <= 0 || height <= 0) {
+      return true;
+    }
+    final shortSide = width < height ? width : height;
+    return shortSide >= _galleryMinShortSide;
+  }
+
   bool isSupportedSite(String value) {
     var host = value.trim().toLowerCase();
     if (host.isEmpty) return false;
@@ -246,132 +294,154 @@ class SettingsService extends ChangeNotifier {
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
-    try {
-      final file = await _storeFile();
-      if (await file.exists()) {
-        final decoded = jsonDecode(await file.readAsString());
-        if (decoded is Map) {
-          _themeMode = switch (decoded['theme_mode']) {
-            'light' => ThemeMode.light,
-            'dark' => ThemeMode.dark,
-            _ => ThemeMode.system,
-          };
-          _accentColor = decoded['accent_color'] as String? ?? 'violet';
-          _onlyPlayingVideo = decoded['only_playing_video'] as bool? ?? true;
-          _filterJunkMedia = decoded['filter_junk_media'] as bool? ?? true;
-          _detectImages = decoded['detect_images'] as bool? ?? true;
-          _detectVideos = decoded['detect_videos'] as bool? ?? true;
-          _detectAudio = decoded['detect_audio'] as bool? ?? true;
-          _detectDocuments = decoded['detect_documents'] as bool? ?? true;
-          _minMediaSizeBytes =
-              (decoded['min_media_size_bytes'] as num?)?.toInt() ?? 0;
-          _onlySupportedSites =
-              decoded['only_supported_sites'] as bool? ?? false;
-          _supportedSitesUrl = decoded['supported_sites_url'] as String? ?? '';
-          _downloadThreadCount =
-              (decoded['download_thread_count'] as num?)?.toInt() ?? 4;
-          _maxSimultaneousDownloads =
-              (decoded['max_simultaneous_downloads'] as num?)?.toInt() ?? 3;
-          _remuxDownloads = decoded['remux_downloads'] as bool? ?? false;
-          _fastStartDownloads =
-              decoded['fast_start_downloads'] as bool? ?? false;
-          _repairStreams = decoded['repair_streams'] as bool? ?? false;
-          _audioOnlyDownloads =
-              decoded['audio_only_downloads'] as bool? ?? false;
-          _downloadLocation = decoded['download_location'] as String? ?? 'app';
-          if (!{'app', 'external', 'sd'}.contains(_downloadLocation)) {
-            _downloadLocation = 'app';
-          }
-          _downloadFolder = _normalizeFolder(
-            decoded['download_folder'] as String? ?? '',
-          );
-          _copyToPublicDownloads =
-              decoded['copy_to_public_downloads'] as bool? ?? false;
-          _desktopMode = decoded['desktop_mode'] as bool? ?? false;
-        _appLockEnabled = decoded['app_lock_enabled'] as bool? ?? false;
-          _libraryLockEnabled = decoded['library_lock_enabled'] as bool? ?? false;
-          _redirectPromptEnabled =
-              decoded['redirect_prompt_enabled'] as bool? ?? true;
-          _blockPopups = decoded['block_popups'] as bool? ?? true;
-          _searchEngine = decoded['search_engine'] as String? ?? 'google';
-          if (!searchEnginePresets.contains(_searchEngine)) {
-            _searchEngine = 'google';
-          }
-          _customSearchUrl = decoded['custom_search_url'] as String? ?? '';
-          _customHomeUrl = decoded['custom_home_url'] as String? ?? '';
-          _suggestionListUrl = decoded['suggestion_list_url'] as String? ?? '';
-          _adBlockEnabled = decoded['adblock_enabled'] as bool? ?? true;
-          _adBlockSeeded = decoded['adblock_seeded'] as bool? ?? false;
-          _adBlockBuiltInEnabled =
-              decoded['adblock_builtin_enabled'] as bool? ?? true;
-          final disabledLists = decoded['adblock_disabled_lists'];
-          if (disabledLists is List) {
-            _adBlockDisabledListUrls = disabledLists
-                .whereType<String>()
-                .map((value) => value.trim())
-                .where((value) => value.isNotEmpty)
-                .toSet();
-          }
-          final adBlockUrls = decoded['adblock_list_urls'];
-          if (adBlockUrls is List) {
-            _adBlockListUrls = adBlockUrls
-                .whereType<String>()
-                .map((value) => value.trim())
-                .where((value) => value.isNotEmpty)
-                .toList(growable: false);
-          }
-          if (!_adBlockSeeded) {
-            if (_adBlockListUrls.isEmpty) {
-              _adBlockListUrls = AdblockDefaults.recommendedListUrls;
-            }
-            _adBlockSeeded = true;
-          }
-          if (AdblockDefaults.matchesLegacyDefaults(_adBlockListUrls)) {
-            _adBlockListUrls = AdblockDefaults.recommendedListUrls;
-            _adBlockDisabledListUrls.clear();
-          }
-          _proxyEnabled = decoded['proxy_enabled'] as bool? ?? false;
-          final proxies = decoded['proxy_chain'];
-          if (proxies is List) {
-            _proxyChain = proxies
-                .whereType<String>()
-                .map((value) => value.trim())
-                .where((value) => value.isNotEmpty)
-                .toList(growable: false);
-          }
-          _secureDnsMode = decoded['secure_dns_mode'] as String? ?? 'off';
-          if (!{
-            'off',
-            'cloudflare',
-            'google',
-            'quad9',
-            'adguard',
-            'custom',
-          }.contains(_secureDnsMode)) {
-            _secureDnsMode = 'off';
-          }
-          _secureDnsCustom = decoded['secure_dns_custom'] as String? ?? '';
-          if (_downloadThreadCount < 1 || _downloadThreadCount > 32) {
-            _downloadThreadCount = 4;
-          }
-          if (_maxSimultaneousDownloads < 1 || _maxSimultaneousDownloads > 16) {
-            _maxSimultaneousDownloads = 3;
-          }
-          final remote = decoded['remote_supported_hosts'];
-          if (remote is List) {
-            _remoteSupportedHosts = remote
-                .whereType<String>()
-                .map(_normalizeHost)
-                .where((host) => host.isNotEmpty)
-                .toSet()
-                .toList(growable: false);
-          }
-        }
-      }
-    } catch (_) {
-      // Keep defaults when the settings file cannot be read.
-    }
+    final decoded = await _store.readMap();
+    if (decoded != null) _apply(decoded);
     notifyListeners();
+  }
+
+  void _apply(Map<String, dynamic> decoded) {
+    _themeMode = switch (decoded['theme_mode']) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+    _accentColor = decoded['accent_color'] as String? ?? 'violet';
+    _matchSystemAccent = decoded['match_system_accent'] as bool? ?? false;
+    _onlyPlayingVideo = decoded['only_playing_video'] as bool? ?? true;
+    _filterJunkMedia = decoded['filter_junk_media'] as bool? ?? true;
+    _detectImages = decoded['detect_images'] as bool? ?? true;
+    _detectVideos = decoded['detect_videos'] as bool? ?? true;
+    _detectAudio = decoded['detect_audio'] as bool? ?? true;
+    _detectDocuments = decoded['detect_documents'] as bool? ?? true;
+    _minMediaSizeBytes =
+        (decoded['min_media_size_bytes'] as num?)?.toInt() ?? 0;
+    _galleryMinShortSide =
+        (decoded['gallery_min_short_side'] as num?)?.toInt() ?? 0;
+    _galleryMaxItems = (decoded['gallery_max_items'] as num?)?.toInt() ?? 0;
+    _onlySupportedSites = decoded['only_supported_sites'] as bool? ?? false;
+    _supportedSitesUrl = decoded['supported_sites_url'] as String? ?? '';
+    _downloadThreadCount =
+        (decoded['download_thread_count'] as num?)?.toInt() ?? 4;
+    _maxSimultaneousDownloads =
+        (decoded['max_simultaneous_downloads'] as num?)?.toInt() ?? 3;
+    _remuxDownloads = decoded['remux_downloads'] as bool? ?? false;
+    _fastStartDownloads = decoded['fast_start_downloads'] as bool? ?? false;
+    _repairStreams = decoded['repair_streams'] as bool? ?? false;
+    _webDavEnabled = decoded['webdav_enabled'] as bool? ?? false;
+    _webDavUrl = decoded['webdav_url'] as String? ?? '';
+    _webDavUsername = decoded['webdav_username'] as String? ?? '';
+    _webDavPassword = decoded['webdav_password'] as String? ?? '';
+    _webDavFolder = decoded['webdav_folder'] as String? ?? 'Linky';
+    _sponsorBlockEnabled = decoded['sponsorblock_enabled'] as bool? ?? true;
+    _embedMediaTags = decoded['embed_media_tags'] as bool? ?? false;
+    _audioOnlyDownloads = decoded['audio_only_downloads'] as bool? ?? false;
+    _downloadLocation = decoded['download_location'] as String? ?? 'app';
+    if (!{'app', 'external', 'sd'}.contains(_downloadLocation)) {
+      _downloadLocation = 'app';
+    }
+    _downloadFolder = _normalizeFolder(
+      decoded['download_folder'] as String? ?? '',
+    );
+    _autoFolderMode = decoded['auto_folder_mode'] as String? ?? 'off';
+    if (!{'off', 'site', 'type', 'site-type'}.contains(_autoFolderMode)) {
+      _autoFolderMode = 'off';
+    }
+    _formatSort = decoded['format_sort'] as String? ?? 'quality';
+    if (!{'quality', 'size', 'title'}.contains(_formatSort)) {
+      _formatSort = 'quality';
+    }
+    _copyToPublicDownloads =
+        decoded['copy_to_public_downloads'] as bool? ?? false;
+    _desktopMode = decoded['desktop_mode'] as bool? ?? false;
+    _engineChannel = decoded['engine_channel'] as String? ?? 'stable';
+    if (!{'stable', 'nightly'}.contains(_engineChannel)) {
+      _engineChannel = 'stable';
+    }
+    _engineAutoCheck = decoded['engine_auto_check'] as String? ?? 'off';
+    if (!{'off', 'daily', 'weekly'}.contains(_engineAutoCheck)) {
+      _engineAutoCheck = 'off';
+    }
+    _engineLastCheck = decoded['engine_last_check'] as String? ?? '';
+    _incognito = decoded['incognito'] as bool? ?? false;
+    _appLockEnabled = decoded['app_lock_enabled'] as bool? ?? false;
+    _libraryLockEnabled = decoded['library_lock_enabled'] as bool? ?? false;
+    _redirectPromptEnabled =
+        decoded['redirect_prompt_enabled'] as bool? ?? true;
+    _blockPopups = decoded['block_popups'] as bool? ?? true;
+    _clipboardPrompt = decoded['clipboard_prompt'] as bool? ?? true;
+    _searchEngine = decoded['search_engine'] as String? ?? 'google';
+    if (!searchEnginePresets.contains(_searchEngine)) {
+      _searchEngine = 'google';
+    }
+    _customSearchUrl = decoded['custom_search_url'] as String? ?? '';
+    _customHomeUrl = decoded['custom_home_url'] as String? ?? '';
+    _suggestionListUrl = decoded['suggestion_list_url'] as String? ?? '';
+    _adBlockEnabled = decoded['adblock_enabled'] as bool? ?? true;
+    _adBlockSeeded = decoded['adblock_seeded'] as bool? ?? false;
+    _adBlockBuiltInEnabled =
+        decoded['adblock_builtin_enabled'] as bool? ?? true;
+    final disabledLists = decoded['adblock_disabled_lists'];
+    if (disabledLists is List) {
+      _adBlockDisabledListUrls = disabledLists
+          .whereType<String>()
+          .map((value) => value.trim())
+          .where((value) => value.isNotEmpty)
+          .toSet();
+    }
+    final adBlockUrls = decoded['adblock_list_urls'];
+    if (adBlockUrls is List) {
+      _adBlockListUrls = adBlockUrls
+          .whereType<String>()
+          .map((value) => value.trim())
+          .where((value) => value.isNotEmpty)
+          .toList(growable: false);
+    }
+    if (!_adBlockSeeded) {
+      if (_adBlockListUrls.isEmpty) {
+        _adBlockListUrls = AdblockDefaults.recommendedListUrls;
+      }
+      _adBlockSeeded = true;
+    }
+    if (AdblockDefaults.matchesLegacyDefaults(_adBlockListUrls)) {
+      _adBlockListUrls = AdblockDefaults.recommendedListUrls;
+      _adBlockDisabledListUrls.clear();
+    }
+    _proxyEnabled = decoded['proxy_enabled'] as bool? ?? false;
+    final proxies = decoded['proxy_chain'];
+    if (proxies is List) {
+      _proxyChain = proxies
+          .whereType<String>()
+          .map((value) => value.trim())
+          .where((value) => value.isNotEmpty)
+          .toList(growable: false);
+    }
+    _secureDnsMode = decoded['secure_dns_mode'] as String? ?? 'off';
+    if (!{
+      'off',
+      'cloudflare',
+      'google',
+      'quad9',
+      'adguard',
+      'custom',
+    }.contains(_secureDnsMode)) {
+      _secureDnsMode = 'off';
+    }
+    _secureDnsCustom = decoded['secure_dns_custom'] as String? ?? '';
+    if (_downloadThreadCount < 1 || _downloadThreadCount > 32) {
+      _downloadThreadCount = 4;
+    }
+    if (_maxSimultaneousDownloads < 1 || _maxSimultaneousDownloads > 16) {
+      _maxSimultaneousDownloads = 3;
+    }
+    final remote = decoded['remote_supported_hosts'];
+    if (remote is List) {
+      _remoteSupportedHosts = remote
+          .whereType<String>()
+          .map(_normalizeHost)
+          .where((host) => host.isNotEmpty)
+          .toSet()
+          .toList(growable: false);
+    }
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -384,6 +454,13 @@ class SettingsService extends ChangeNotifier {
   Future<void> setAccentColor(String id) async {
     if (_accentColor == id) return;
     _accentColor = id;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setMatchSystemAccent(bool value) async {
+    if (_matchSystemAccent == value) return;
+    _matchSystemAccent = value;
     notifyListeners();
     await _save();
   }
@@ -434,6 +511,22 @@ class SettingsService extends ChangeNotifier {
     final normalized = value < 0 ? 0 : value;
     if (_minMediaSizeBytes == normalized) return;
     _minMediaSizeBytes = normalized;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setGalleryMinShortSide(int value) async {
+    final normalized = value < 0 ? 0 : (value > 10000 ? 10000 : value);
+    if (_galleryMinShortSide == normalized) return;
+    _galleryMinShortSide = normalized;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setGalleryMaxItems(int value) async {
+    final normalized = value < 0 ? 0 : (value > 1000 ? 1000 : value);
+    if (_galleryMaxItems == normalized) return;
+    _galleryMaxItems = normalized;
     notifyListeners();
     await _save();
   }
@@ -490,6 +583,58 @@ class SettingsService extends ChangeNotifier {
     await _save();
   }
 
+  Future<void> setWebDavEnabled(bool value) async {
+    if (_webDavEnabled == value) return;
+    _webDavEnabled = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setWebDavUrl(String value) async {
+    final next = value.trim();
+    if (_webDavUrl == next) return;
+    _webDavUrl = next;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setWebDavUsername(String value) async {
+    final next = value.trim();
+    if (_webDavUsername == next) return;
+    _webDavUsername = next;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setWebDavPassword(String value) async {
+    if (_webDavPassword == value) return;
+    _webDavPassword = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setWebDavFolder(String value) async {
+    final next = value.trim();
+    if (_webDavFolder == next) return;
+    _webDavFolder = next;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setSponsorBlockEnabled(bool value) async {
+    if (_sponsorBlockEnabled == value) return;
+    _sponsorBlockEnabled = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setEmbedMediaTags(bool value) async {
+    if (_embedMediaTags == value) return;
+    _embedMediaTags = value;
+    notifyListeners();
+    await _save();
+  }
+
   Future<void> setAudioOnlyDownloads(bool value) async {
     if (_audioOnlyDownloads == value) return;
     _audioOnlyDownloads = value;
@@ -507,6 +652,25 @@ class SettingsService extends ChangeNotifier {
     final normalized = _normalizeFolder(value);
     if (_downloadFolder == normalized) return;
     _downloadFolder = normalized;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setAutoFolderMode(String value) async {
+    if (!{'off', 'site', 'type', 'site-type'}.contains(value) ||
+        _autoFolderMode == value) {
+      return;
+    }
+    _autoFolderMode = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setFormatSort(String value) async {
+    if (!{'quality', 'size', 'title'}.contains(value) || _formatSort == value) {
+      return;
+    }
+    _formatSort = value;
     notifyListeners();
     await _save();
   }
@@ -529,6 +693,38 @@ class SettingsService extends ChangeNotifier {
   Future<void> setDesktopMode(bool value) async {
     if (_desktopMode == value) return;
     _desktopMode = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setEngineChannel(String value) async {
+    if (!{'stable', 'nightly'}.contains(value) || _engineChannel == value) {
+      return;
+    }
+    _engineChannel = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setEngineAutoCheck(String value) async {
+    if (!{'off', 'daily', 'weekly'}.contains(value) ||
+        _engineAutoCheck == value) {
+      return;
+    }
+    _engineAutoCheck = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setEngineLastCheck(String value) async {
+    if (_engineLastCheck == value) return;
+    _engineLastCheck = value;
+    await _save();
+  }
+
+  Future<void> setIncognito(bool value) async {
+    if (_incognito == value) return;
+    _incognito = value;
     notifyListeners();
     await _save();
   }
@@ -557,6 +753,13 @@ class SettingsService extends ChangeNotifier {
   Future<void> setBlockPopups(bool value) async {
     if (_blockPopups == value) return;
     _blockPopups = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setClipboardPrompt(bool value) async {
+    if (_clipboardPrompt == value) return;
+    _clipboardPrompt = value;
     notifyListeners();
     await _save();
   }
@@ -744,16 +947,15 @@ class SettingsService extends ChangeNotifier {
     return File('${directory.path}/linky_settings.json');
   }
 
-  Future<void> _save() async {
-    try {
-      final file = await _storeFile();
-      await file.writeAsString(jsonEncode({
+  Map<String, dynamic> toJson() => {
+        'version': 1,
         'theme_mode': switch (_themeMode) {
           ThemeMode.light => 'light',
           ThemeMode.dark => 'dark',
           ThemeMode.system => 'system',
         },
         'accent_color': _accentColor,
+        'match_system_accent': _matchSystemAccent,
         'only_playing_video': _onlyPlayingVideo,
         'filter_junk_media': _filterJunkMedia,
         'detect_images': _detectImages,
@@ -761,6 +963,8 @@ class SettingsService extends ChangeNotifier {
         'detect_audio': _detectAudio,
         'detect_documents': _detectDocuments,
         'min_media_size_bytes': _minMediaSizeBytes,
+        'gallery_min_short_side': _galleryMinShortSide,
+        'gallery_max_items': _galleryMaxItems,
         'only_supported_sites': _onlySupportedSites,
         'supported_sites_url': _supportedSitesUrl,
         'remote_supported_hosts': _remoteSupportedHosts,
@@ -769,15 +973,29 @@ class SettingsService extends ChangeNotifier {
         'remux_downloads': _remuxDownloads,
         'fast_start_downloads': _fastStartDownloads,
         'repair_streams': _repairStreams,
+        'webdav_enabled': _webDavEnabled,
+        'webdav_url': _webDavUrl,
+        'webdav_username': _webDavUsername,
+        'webdav_password': _webDavPassword,
+        'webdav_folder': _webDavFolder,
+        'sponsorblock_enabled': _sponsorBlockEnabled,
+        'embed_media_tags': _embedMediaTags,
         'audio_only_downloads': _audioOnlyDownloads,
         'download_location': _downloadLocation,
         'download_folder': _downloadFolder,
+        'auto_folder_mode': _autoFolderMode,
+        'format_sort': _formatSort,
         'copy_to_public_downloads': _copyToPublicDownloads,
         'desktop_mode': _desktopMode,
+        'engine_channel': _engineChannel,
+        'engine_auto_check': _engineAutoCheck,
+        'engine_last_check': _engineLastCheck,
+        'incognito': _incognito,
         'app_lock_enabled': _appLockEnabled,
         'library_lock_enabled': _libraryLockEnabled,
         'redirect_prompt_enabled': _redirectPromptEnabled,
         'block_popups': _blockPopups,
+        'clipboard_prompt': _clipboardPrompt,
         'search_engine': _searchEngine,
         'custom_search_url': _customSearchUrl,
         'custom_home_url': _customHomeUrl,
@@ -791,7 +1009,13 @@ class SettingsService extends ChangeNotifier {
         'proxy_chain': _proxyChain,
         'secure_dns_mode': _secureDnsMode,
         'secure_dns_custom': _secureDnsCustom,
-      }));
-    } catch (_) {}
+      };
+
+  Future<void> _save() => _store.write(toJson());
+
+  Future<void> restoreFromJson(Map<String, dynamic> json) async {
+    _apply(json);
+    notifyListeners();
+    await _save();
   }
 }

@@ -3,15 +3,18 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../services/biometric_auth.dart';
 import '../../services/device_media_channel.dart';
 import '../../services/device_resources.dart';
 import '../../services/download_service.dart';
+import '../../services/export_service.dart';
 import '../../services/library_folders.dart';
 import '../../services/library_lock.dart';
 import '../../services/media_downloader.dart';
 import '../../services/settings_service.dart';
+import '../../services/zip_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_ui.dart';
 import '../../widgets/media_thumbnail.dart';
@@ -129,6 +132,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     final files = data.files.where((file) {
       final name = file.uri.pathSegments.last.toLowerCase();
+      if (name.endsWith('.linky.json')) return false;
       if (_query.isNotEmpty && !name.contains(_query)) return false;
       if (_filter != 'all' && _category(name) != _filter) {
         return false;
@@ -270,7 +274,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         files.addAll(
           await directory
               .list(followLinks: false)
-              .where((entity) => entity is File)
+              .where((entity) =>
+                  entity is File &&
+                  !entity.uri.pathSegments.last.endsWith('.linky.json'))
               .cast<File>()
               .where((file) {
             final name = file.uri.pathSegments.last;
@@ -387,6 +393,46 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _selectedPaths.clear();
       _selecting = false;
     });
+  }
+
+  Future<void> _zipSelected() async {
+    final files = _selectedPaths
+        .map((path) => File(path))
+        .where((file) => file.existsSync())
+        .toList(growable: false)
+      ..sort((a, b) => a.path.compareTo(b.path));
+    if (files.isEmpty) {
+      _toast('No selected files are available to export.');
+      return;
+    }
+    final now = DateTime.now();
+    final stamp = '${now.year}'
+        '${now.month.toString().padLeft(2, '0')}'
+        '${now.day.toString().padLeft(2, '0')}';
+    try {
+      final name = 'linky-gallery-$stamp.zip';
+      final temporary = await getTemporaryDirectory();
+      final archive = await ZipService.instance.create(
+        files: files,
+        outputPath: '${temporary.path}/$name',
+      );
+      final saved = await ExportService.instance.saveFile(
+        file: archive,
+        name: name,
+      );
+      try {
+        await archive.delete();
+      } catch (_) {}
+      if (!mounted) return;
+      _toast(
+        saved == null
+            ? 'Could not save the ZIP archive.'
+            : 'Exported ${files.length} file(s) to $saved.',
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _toast('Could not create the ZIP archive: $error');
+    }
   }
 
   Future<void> _openWith(File file) async {
@@ -718,7 +764,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onTap: () => Navigator.of(sheetContext).pop('rename'),
             ),
             ListTile(
-              leading: HugeIcon(icon: HugeIcons.strokeRoundedDelete02,
+              leading: HugeIcon(
+                  icon: HugeIcons.strokeRoundedDelete02,
                   color: context.palette.destructive),
               title: Text('Delete folder',
                   style: TextStyle(color: context.palette.destructive)),
@@ -848,7 +895,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                HugeIcon(icon: HugeIcons.strokeRoundedLocked, size: 64, color: palette.foreground),
+                HugeIcon(
+                    icon: HugeIcons.strokeRoundedLocked,
+                    size: 64,
+                    color: palette.foreground),
                 const SizedBox(height: 18),
                 Text('Library is locked',
                     style: AppText.display(24, color: palette.foreground)),
@@ -975,7 +1025,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       padding: const EdgeInsets.only(
                                           right: 6, top: 2),
                                       child: RoundIconButton(
-                                        icon: HugeIcons.strokeRoundedArrowLeft01,
+                                        icon:
+                                            HugeIcons.strokeRoundedArrowLeft01,
                                         tooltip: 'Back',
                                         onPressed: _goUp,
                                       ),
@@ -1058,8 +1109,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 textInputAction: TextInputAction.search,
                                 decoration: InputDecoration(
                                   hintText: 'Search your files',
-                                  prefixIcon: HugeIcon(icon: 
-                                    HugeIcons.strokeRoundedSearch01,
+                                  prefixIcon: HugeIcon(
+                                    icon: HugeIcons.strokeRoundedSearch01,
                                     color: palette.mutedForeground,
                                     size: 20,
                                   ),
@@ -1158,6 +1209,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onSave: _selectedPaths.isEmpty
                             ? null
                             : _saveSelectedToGallery,
+                        onZip: _selectedPaths.isEmpty ? null : _zipSelected,
                         onShare: _selectedPaths.isEmpty ? null : _shareSelected,
                         onMove: _selectedPaths.isEmpty ? null : _moveSelected,
                         onDelete:
@@ -1194,8 +1246,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
                   child: Row(
                     children: [
-                      HugeIcon(icon: HugeIcons.strokeRoundedFolder02,
-                          size: 22, color: AppColors.primary),
+                      HugeIcon(
+                          icon: HugeIcons.strokeRoundedFolder02,
+                          size: 22,
+                          color: AppColors.primary),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -1219,8 +1273,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     const BoxConstraints.tightFor(width: 40, height: 40),
                 padding: EdgeInsets.zero,
                 onPressed: () => _folderOptions(folder),
-                icon: HugeIcon(icon: 
-                  HugeIcons.strokeRoundedMoreVertical,
+                icon: HugeIcon(
+                  icon: HugeIcons.strokeRoundedMoreVertical,
                   size: 18,
                   color: palette.mutedForeground,
                 ),
@@ -1235,8 +1289,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _empty(bool searching) => Padding(
         padding: const EdgeInsets.only(top: 24),
         child: EmptyState(
-          icon:
-              searching ? HugeIcons.strokeRoundedSearchRemove : HugeIcons.strokeRoundedFolderOpen,
+          icon: searching
+              ? HugeIcons.strokeRoundedSearchRemove
+              : HugeIcons.strokeRoundedFolderOpen,
           title: searching ? 'No matches' : 'Nothing saved yet',
           message: searching
               ? 'Try a different file name or filter.'
@@ -1287,8 +1342,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ),
                     ),
                     child: selected
-                        ? const HugeIcon(icon: HugeIcons.strokeRoundedTick02,
-                            size: 14, color: Colors.white)
+                        ? const HugeIcon(
+                            icon: HugeIcons.strokeRoundedTick02,
+                            size: 14,
+                            color: Colors.white)
                         : null,
                   ),
                 ),
@@ -1303,8 +1360,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           : 'document',
               file: isImage || isVideo ? file : null,
               size: 52,
-              fallback: HugeIcon(icon: 
-                isVideo
+              fallback: HugeIcon(
+                icon: isVideo
                     ? HugeIcons.strokeRoundedFilm01
                     : isImage
                         ? HugeIcons.strokeRoundedImage01
@@ -1338,7 +1395,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             if (!_selecting)
               PopupMenuButton<String>(
-                icon: HugeIcon(icon: HugeIcons.strokeRoundedMoreHorizontal,
+                icon: HugeIcon(
+                    icon: HugeIcons.strokeRoundedMoreHorizontal,
                     color: palette.mutedForeground),
                 onSelected: (value) {
                   if (value == 'play') _play(file);
@@ -1405,8 +1463,10 @@ class _StorageCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              HugeIcon(icon: HugeIcons.strokeRoundedSdCard,
-                  size: 18, color: palette.accentForeground),
+              HugeIcon(
+                  icon: HugeIcons.strokeRoundedSdCard,
+                  size: 18,
+                  color: palette.accentForeground),
               const SizedBox(width: 8),
               Expanded(
                 child: Text('Local storage',
@@ -1574,6 +1634,7 @@ class _SelectionBar extends StatelessWidget {
     required this.allSelected,
     required this.onSelectAll,
     required this.onSave,
+    required this.onZip,
     required this.onShare,
     required this.onMove,
     required this.onDelete,
@@ -1584,6 +1645,7 @@ class _SelectionBar extends StatelessWidget {
   final bool allSelected;
   final VoidCallback? onSelectAll;
   final VoidCallback? onSave;
+  final VoidCallback? onZip;
   final VoidCallback? onShare;
   final VoidCallback? onMove;
   final VoidCallback? onDelete;
@@ -1625,8 +1687,9 @@ class _SelectionBar extends StatelessWidget {
             ),
           ),
           RoundIconButton(
-            icon:
-                allSelected ? HugeIcons.strokeRoundedSquare : HugeIcons.strokeRoundedSelect01,
+            icon: allSelected
+                ? HugeIcons.strokeRoundedSquare
+                : HugeIcons.strokeRoundedSelect01,
             tooltip: allSelected ? 'Deselect all' : 'Select all',
             size: 38,
             onPressed: onSelectAll,
@@ -1637,6 +1700,13 @@ class _SelectionBar extends StatelessWidget {
             tooltip: 'Save to Gallery',
             size: 38,
             onPressed: onSave,
+          ),
+          const SizedBox(width: 4),
+          RoundIconButton(
+            icon: HugeIcons.strokeRoundedFileZip,
+            tooltip: 'Export as ZIP',
+            size: 38,
+            onPressed: onZip,
           ),
           const SizedBox(width: 4),
           RoundIconButton(

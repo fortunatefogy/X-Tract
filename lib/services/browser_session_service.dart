@@ -1,8 +1,9 @@
-import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
+
+import 'persistence/json_file_store.dart';
+import 'settings_service.dart';
 
 class BrowserSessionTab {
   const BrowserSessionTab({
@@ -32,16 +33,22 @@ class BrowserSessionTab {
 /// Persists the browser's tabs and the new-tab feed position so they survive
 /// an app restart. Writes are debounced; [flush] forces an immediate write.
 class BrowserSessionService {
-  BrowserSessionService._();
+  BrowserSessionService._() {
+    _store = JsonFileStore(
+      _storeFile,
+      debounce: const Duration(milliseconds: 400),
+    );
+  }
 
   static final BrowserSessionService instance = BrowserSessionService._();
+
+  late final JsonFileStore _store;
 
   List<BrowserSessionTab> _tabs = const [];
   int _activeIndex = 0;
   double _homeScrollOffset = 0;
   bool _loaded = false;
   Future<void>? _loading;
-  Timer? _saveTimer;
 
   List<BrowserSessionTab> get tabs => List.unmodifiable(_tabs);
   int get activeIndex => _activeIndex;
@@ -53,26 +60,21 @@ class BrowserSessionService {
   }
 
   Future<void> _load() async {
-    try {
-      final file = await _storeFile();
-      if (await file.exists()) {
-        final decoded = jsonDecode(await file.readAsString());
-        if (decoded is Map) {
-          final rawTabs = decoded['tabs'];
-          if (rawTabs is List) {
-            _tabs = rawTabs
-                .whereType<Map>()
-                .map((raw) => BrowserSessionTab.fromJson(
-                      Map<String, dynamic>.from(raw),
-                    ))
-                .where((tab) => tab.url.trim().isNotEmpty)
-                .toList(growable: false);
-          }
-          _activeIndex = (decoded['active_index'] as num?)?.toInt() ?? 0;
-          _homeScrollOffset = (decoded['home_scroll'] as num?)?.toDouble() ?? 0;
-        }
+    final decoded = await _store.readMap();
+    if (decoded != null) {
+      final rawTabs = decoded['tabs'];
+      if (rawTabs is List) {
+        _tabs = rawTabs
+            .whereType<Map>()
+            .map((raw) => BrowserSessionTab.fromJson(
+                  Map<String, dynamic>.from(raw),
+                ))
+            .where((tab) => tab.url.trim().isNotEmpty)
+            .toList(growable: false);
       }
-    } catch (_) {}
+      _activeIndex = (decoded['active_index'] as num?)?.toInt() ?? 0;
+      _homeScrollOffset = (decoded['home_scroll'] as num?)?.toDouble() ?? 0;
+    }
     if (_activeIndex < 0 || _activeIndex >= _tabs.length) _activeIndex = 0;
     if (_homeScrollOffset < 0) _homeScrollOffset = 0;
     _loaded = true;
@@ -97,29 +99,21 @@ class BrowserSessionService {
   }
 
   void _scheduleSave() {
-    _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 400), () {
-      _saveTimer = null;
-      unawaited(flush());
-    });
+    if (SettingsService.instance.incognito) return;
+    _store.scheduleWrite(_snapshot());
   }
 
-  Future<void> flush() async {
-    _saveTimer?.cancel();
-    _saveTimer = null;
-    try {
-      final file = await _storeFile();
-      await file.parent.create(recursive: true);
-      await file.writeAsString(
-        jsonEncode({
-          'version': 1,
-          'tabs': [for (final tab in _tabs) tab.toJson()],
-          'active_index': _activeIndex,
-          'home_scroll': _homeScrollOffset,
-        }),
-      );
-    } catch (_) {}
+  Future<void> flush() {
+    if (SettingsService.instance.incognito) return Future.value();
+    return _store.flush();
   }
+
+  Map<String, dynamic> _snapshot() => {
+        'version': 1,
+        'tabs': [for (final tab in _tabs) tab.toJson()],
+        'active_index': _activeIndex,
+        'home_scroll': _homeScrollOffset,
+      };
 
   Future<File> _storeFile() async {
     final support = await getApplicationSupportDirectory();

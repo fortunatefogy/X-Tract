@@ -22,4 +22,11 @@ class DeviceMediaChannel {
   Future<void> openWithFile(String path) async {
     await _channel.invokeMethod<bool>('openWithFile', {'path': path});
   }
+
+  Future<void> setAsRingtone(String path, {String kind = 'ringtone'}) async {
+    await _channel.invokeMethod<String>(
+      'setAsRingtone',
+      {'path': path, 'kind': kind},
+    );
+  }
 }

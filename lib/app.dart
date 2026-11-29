@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter/material.dart';
 
 import 'features/share/share_host.dart';
 import 'services/biometric_auth.dart';
 import 'services/settings_service.dart';
+import 'services/system_accent_service.dart';
 import 'theme/app_theme.dart';
 
 class _CometScrollBehavior extends MaterialScrollBehavior {
@@ -57,6 +60,8 @@ class _ThemedAppState extends State<_ThemedApp> {
 
   late ThemeMode _themeMode;
   late String _accentColor;
+  late bool _matchSystemAccent;
+  String? _systemAccentId;
 
   @override
   void initState() {
@@ -64,7 +69,15 @@ class _ThemedAppState extends State<_ThemedApp> {
     final settings = SettingsService.instance;
     _themeMode = settings.themeMode;
     _accentColor = settings.accentColor;
+    _matchSystemAccent = settings.matchSystemAccent;
     settings.addListener(_onSettingsChanged);
+    if (_matchSystemAccent) unawaited(_loadSystemAccent());
+  }
+
+  Future<void> _loadSystemAccent() async {
+    final id = await SystemAccentService.instance.accentId();
+    if (!mounted || !_matchSystemAccent) return;
+    setState(() => _systemAccentId = id);
   }
 
   @override
@@ -76,18 +89,26 @@ class _ThemedAppState extends State<_ThemedApp> {
   void _onSettingsChanged() {
     final settings = SettingsService.instance;
     if (settings.themeMode == _themeMode &&
-        settings.accentColor == _accentColor) {
+        settings.accentColor == _accentColor &&
+        settings.matchSystemAccent == _matchSystemAccent) {
       return;
     }
+    final shouldLoad = settings.matchSystemAccent && !_matchSystemAccent;
     setState(() {
       _themeMode = settings.themeMode;
       _accentColor = settings.accentColor;
+      _matchSystemAccent = settings.matchSystemAccent;
     });
+    if (shouldLoad) unawaited(_loadSystemAccent());
   }
 
   @override
   Widget build(BuildContext context) {
-    AppAccent.current = AppAccent.byId(_accentColor);
+    AppAccent.current = AppAccent.byId(
+      _matchSystemAccent && _systemAccentId != null
+          ? _systemAccentId!
+          : _accentColor,
+    );
     return MaterialApp(
       title: 'Comet',
       debugShowCheckedModeBanner: false,
@@ -219,8 +240,10 @@ class _AppLockGateState extends State<_AppLockGate>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              HugeIcon(icon: HugeIcons.strokeRoundedFingerPrint,
-                  size: 64, color: palette.foreground),
+              HugeIcon(
+                  icon: HugeIcons.strokeRoundedFingerPrint,
+                  size: 64,
+                  color: palette.foreground),
               const SizedBox(height: 18),
               Text('Comet is locked',
                   style: AppText.display(24, color: palette.foreground)),

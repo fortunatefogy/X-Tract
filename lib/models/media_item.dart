@@ -1,3 +1,5 @@
+import 'media_chapter.dart';
+
 class MediaItem {
   const MediaItem({
     required this.url,
@@ -23,6 +25,7 @@ class MediaItem {
     this.groupTitle,
     this.qualityLabel,
     this.requiresExtractor = false,
+    this.chapters = const [],
   });
 
   final String url;
@@ -48,6 +51,7 @@ class MediaItem {
   final String? groupTitle;
   final String? qualityLabel;
   final bool requiresExtractor;
+  final List<MediaChapter> chapters;
 
   MediaItem withPlaying(bool value) => MediaItem(
         url: url,
@@ -73,6 +77,7 @@ class MediaItem {
         groupTitle: groupTitle,
         qualityLabel: qualityLabel,
         requiresExtractor: requiresExtractor,
+        chapters: chapters,
       );
 
   MediaItem withTitle(String value) => MediaItem(
@@ -99,6 +104,7 @@ class MediaItem {
         groupTitle: groupTitle,
         qualityLabel: qualityLabel,
         requiresExtractor: requiresExtractor,
+        chapters: chapters,
       );
 
   factory MediaItem.fromJson(Map<String, dynamic> json) => MediaItem(
@@ -126,5 +132,11 @@ class MediaItem {
         groupTitle: json['group_title'] as String?,
         qualityLabel: json['quality_label'] as String?,
         requiresExtractor: json['requires_extractor'] as bool? ?? false,
+        chapters: (json['chapters'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => MediaChapter.fromJson(
+                  Map<String, dynamic>.from(item),
+                ))
+            .toList(growable: false),
       );
 }

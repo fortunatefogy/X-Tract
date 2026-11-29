@@ -1,22 +1,30 @@
+import 'package:file_selector/file_selector.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../models/download_options.dart';
 import '../../models/media_item.dart';
 import '../../services/bookmarks_service.dart';
+import '../../services/detection_log_service.dart';
 import '../../services/download_service.dart';
+import '../../services/failed_scan_service.dart';
 import '../../services/history_service.dart';
 import '../../services/media_extractor.dart';
+import '../../services/preset_service.dart';
 import '../../services/platform_extractor.dart';
 import '../../services/settings_service.dart';
+import '../../services/site_rules_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_ui.dart';
 import '../../widgets/media_thumbnail.dart';
 import '../../widgets/motion.dart';
 import '../bookmarks/bookmarks_screen.dart';
+import '../downloads/download_options_sheet.dart';
 import '../browser/media_browser_screen.dart';
 import '../history/history_screen.dart';
 import '../library/folder_picker.dart';
+import '../playlists/playlist_picker_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, this.onOpenTab});
@@ -27,12 +35,15 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _urlController = TextEditingController();
   final _extractor = MediaExtractor();
   final Set<String> _selectedGroups = {};
   final Map<String, MediaItem> _chosenQuality = {};
   List<MediaItem> _media = [];
+  DownloadOptions? _optionsOverride;
+  String? _clipboardUrl;
+  String? _lastClipboardUrl;
   bool _loading = false;
   bool _queueing = false;
   String? _error;
@@ -42,12 +53,41 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     HistoryService.instance.addListener(_refresh);
     BookmarksService.instance.addListener(_refresh);
+    SettingsService.instance.addListener(_refresh);
+    PresetService.instance.addListener(_refresh);
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkClipboard());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkClipboard();
+  }
+
+  Future<void> _checkClipboard() async {
+    if (!mounted ||
+        !SettingsService.instance.clipboardPrompt ||
+        SettingsService.instance.incognito) {
+      return;
+    }
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim() ?? '';
+    final match = RegExp(r'''https?://[^\s<>"']+''', caseSensitive: false)
+        .firstMatch(text);
+    if (match == null) return;
+    final url = match.group(0)!.replaceAll(RegExp(r'[),.\]}!?;:]+$'), '');
+    if (url == _lastClipboardUrl || url == _clipboardUrl) return;
+    if (!mounted) return;
+    setState(() => _clipboardUrl = url);
   }
 
   @override
   void dispose() {
     HistoryService.instance.removeListener(_refresh);
     BookmarksService.instance.removeListener(_refresh);
+    SettingsService.instance.removeListener(_refresh);
+    PresetService.instance.removeListener(_refresh);
+    WidgetsBinding.instance.removeObserver(this);
     _urlController.dispose();
     super.dispose();
   }
@@ -94,6 +134,44 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _openPlaylist() async {
+    final urls = _extractUrls(_urlController.text);
+    final controller =
+        TextEditingController(text: urls.isEmpty ? '' : urls.first);
+    final url = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Open playlist'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'Playlist or channel URL',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+            child: const Text('Open'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    final target = url == null ? '' : _extractUrls(url).firstOrNull ?? '';
+    if (!mounted || target.isEmpty) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlaylistPickerScreen(url: target),
+      ),
+    );
+  }
+
   void _clearResults() {
     setState(() {
       _media = [];
@@ -117,6 +195,49 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => _urlController.text = text);
   }
 
+  Future<void> _importLinks() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Link list', extensions: ['txt', 'csv', 'md']),
+      ],
+    );
+    if (file == null) return;
+    final raw = await file.readAsString();
+    final urls = _extractUrls(raw);
+    if (!mounted) return;
+    if (urls.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No links found in this file.')),
+      );
+      return;
+    }
+    _urlController.text = urls.join('\n');
+    await _extract();
+  }
+
+  Future<DownloadOptions?> _chooseOptions() async {
+    final preview = _groups().isEmpty ? null : _groups().first.defaultItem;
+    final options = await showDownloadOptionsSheet(
+      context,
+      initial: _optionsOverride ?? PresetService.instance.effectiveOptions,
+      previewItem: preview,
+    );
+    if (options != null) setState(() => _optionsOverride = options);
+    return options;
+  }
+
+  Future<void> _extractWithOptions() async {
+    final preset = PresetService.instance.active.options;
+    if (preset.mode != 'ask') {
+      setState(() => _optionsOverride = preset);
+      await _extract();
+      return;
+    }
+    final options = await _chooseOptions();
+    if (options == null) return;
+    await _extract();
+  }
+
   Future<void> _extract() async {
     HapticFeedback.lightImpact();
     final urls = _extractUrls(_urlController.text);
@@ -137,6 +258,7 @@ class _HomeScreenState extends State<HomeScreen> {
       var failed = 0;
       var skippedBySiteFilter = 0;
       var engineUnavailable = false;
+      var galleryImages = 0;
       for (final url in urls) {
         try {
           var extracted = <MediaItem>[];
@@ -151,8 +273,14 @@ class _HomeScreenState extends State<HomeScreen> {
               url,
               cookieText: cookieText,
             );
-          } catch (_) {
+          } catch (error) {
             if (siteAllowed) engineUnavailable = true;
+            DetectionLogService.instance.log(
+              'home',
+              'yt-dlp failed',
+              url,
+              detail: error.toString(),
+            );
           }
           if (extracted.isEmpty && !MediaExtractor.skipHtmlFallback(url)) {
             extracted = await _extractor.extract(url);
@@ -160,10 +288,39 @@ class _HomeScreenState extends State<HomeScreen> {
           for (final item in extracted) {
             if (!settings.isTypeEnabled(item.type)) continue;
             if (!settings.passesSizeThreshold(item.size)) continue;
+            if (item.type == 'image' &&
+                !settings.passesGalleryThreshold(item.width, item.height)) {
+              continue;
+            }
+            final rule =
+                SiteRulesService.instance.ruleFor(item.sourcePage ?? item.url);
+            if (rule != null &&
+                (!rule.allowsType(item.type) || !rule.passesSize(item.size))) {
+              continue;
+            }
+            if (!found.containsKey(item.url) && item.type == 'image') {
+              final cap = settings.galleryMaxItems;
+              if (cap > 0 && galleryImages >= cap) continue;
+              galleryImages++;
+            }
             found.putIfAbsent(item.url, () => item);
           }
-        } catch (_) {
+          DetectionLogService.instance.log(
+            'home',
+            extracted.isEmpty ? 'no media' : 'media found',
+            url,
+            detail:
+                '${extracted.length} item(s) · ${extracted.map((e) => e.type).toSet().join(', ')}',
+          );
+        } catch (error) {
           failed++;
+          DetectionLogService.instance.log(
+            'home',
+            'extract failed',
+            url,
+            detail: error.toString(),
+          );
+          await FailedScanService.instance.record(url, error);
         }
         if (mounted) setState(() => _media = found.values.toList());
       }
@@ -234,6 +391,13 @@ class _HomeScreenState extends State<HomeScreen> {
       };
 
   static int _compareOptions(MediaItem a, MediaItem b) {
+    final mode = SettingsService.instance.formatSort;
+    if (mode == 'size') {
+      return (b.size ?? 0).compareTo(a.size ?? 0);
+    }
+    if (mode == 'title') {
+      return (a.title ?? '').compareTo(b.title ?? '');
+    }
     if (a.type == 'video') {
       final height = (b.height ?? 0).compareTo(a.height ?? 0);
       if (height != 0) return height;
@@ -270,12 +434,18 @@ class _HomeScreenState extends State<HomeScreen> {
     HapticFeedback.mediumImpact();
     setState(() => _queueing = true);
     var queued = 0;
+    var duplicates = 0;
     String? failure;
+    final duplicateGroups = <_MediaGroup>[];
+    final options = _optionsOverride ?? PresetService.instance.effectiveOptions;
     for (final group in groups) {
       final item = _chosenQuality[group.key] ?? group.defaultItem;
       try {
-        await DownloadService.instance.enqueue(item);
+        await DownloadService.instance.enqueue(item, options: options);
         queued++;
+      } on DuplicateDownloadException {
+        duplicates++;
+        duplicateGroups.add(group);
       } catch (error) {
         failure ??= '$error';
       }
@@ -289,15 +459,62 @@ class _HomeScreenState extends State<HomeScreen> {
       SnackBar(
         content: Text(
           queued == 0
-              ? 'Could not queue the downloads. $failure'
-              : 'Queued $queued download(s). Follow progress in Downloads.',
+              ? duplicates > 0
+                  ? 'Already downloaded $duplicates item(s).'
+                  : 'Could not queue the downloads. $failure'
+              : 'Queued $queued download(s)'
+                  '${duplicates > 0 ? ' · $duplicates already saved' : ''}.',
         ),
-        action: queued == 0
-            ? null
-            : SnackBarAction(
+        action: duplicates > 0
+            ? SnackBarAction(
+                label: 'Download anyway',
+                onPressed: () => _forceDownload(duplicateGroups, options),
+              )
+            : queued > 0
+                ? SnackBarAction(
+                    label: 'View',
+                    onPressed: () => widget.onOpenTab?.call(1),
+                  )
+                : null,
+      ),
+    );
+  }
+
+  Future<void> _forceDownload(
+    List<_MediaGroup> groups,
+    DownloadOptions options,
+  ) async {
+    setState(() => _queueing = true);
+    var queued = 0;
+    String? failure;
+    for (final group in groups) {
+      final item = _chosenQuality[group.key] ?? group.defaultItem;
+      try {
+        await DownloadService.instance.enqueue(
+          item,
+          options: options,
+          allowDuplicate: true,
+        );
+        queued++;
+      } catch (error) {
+        failure ??= '$error';
+      }
+    }
+    if (!mounted) return;
+    setState(() => _queueing = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          queued > 0
+              ? 'Queued $queued re-download(s).'
+              : 'Could not queue the downloads. $failure',
+        ),
+        action: queued > 0
+            ? SnackBarAction(
                 label: 'View',
                 onPressed: () => widget.onOpenTab?.call(1),
-              ),
+              )
+            : null,
       ),
     );
   }
@@ -424,6 +641,44 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     RoundIconButton(
+                      icon: HugeIcons.strokeRoundedPlaylist01,
+                      tooltip: 'Playlist',
+                      size: 44,
+                      onPressed: _openPlaylist,
+                    ),
+                    const SizedBox(width: 8),
+                    if (SettingsService.instance.incognito) ...[
+                      Container(
+                        height: 30,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: palette.card,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: palette.border),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            HugeIcon(
+                              icon: HugeIcons.strokeRoundedIncognito,
+                              size: 14,
+                              color: palette.mutedForeground,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              'Incognito',
+                              style: AppText.body(
+                                10,
+                                weight: FontWeight.w700,
+                                color: palette.mutedForeground,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    RoundIconButton(
                       icon: HugeIcons.strokeRoundedBookmark01,
                       tooltip: 'Bookmarks',
                       size: 44,
@@ -441,7 +696,107 @@ class _HomeScreenState extends State<HomeScreen> {
                   loading: _loading,
                   onPaste: _pasteFromClipboard,
                   onExtract: _extract,
+                  onLongPressExtract: _extractWithOptions,
                 ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 36,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (final preset in PresetService.instance.presets)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(preset.name),
+                            selected: _optionsOverride == null &&
+                                PresetService.instance.activeId == preset.id,
+                            onSelected: (_) {
+                              setState(() => _optionsOverride = null);
+                              PresetService.instance.setActive(preset.id);
+                            },
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          avatar: const HugeIcon(
+                            icon: HugeIcons.strokeRoundedSettings02,
+                            size: 14,
+                          ),
+                          label: const Text('Options'),
+                          onPressed: _chooseOptions,
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          avatar: const HugeIcon(
+                            icon: HugeIcons.strokeRoundedFileImport,
+                            size: 14,
+                          ),
+                          label: const Text('Import links'),
+                          onPressed: _loading ? null : _importLinks,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_clipboardUrl != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+                      decoration: BoxDecoration(
+                        color: palette.accent,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: palette.border),
+                      ),
+                      child: Row(
+                        children: [
+                          HugeIcon(
+                            icon: HugeIcons.strokeRoundedClipboard,
+                            size: 16,
+                            color: palette.mutedForeground,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Link copied: ${_clipboardUrl!}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.body(
+                                12,
+                                color: palette.mutedForeground,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              final url = _clipboardUrl;
+                              if (url == null) return;
+                              _urlController.text = url;
+                              setState(() {
+                                _clipboardUrl = null;
+                                _lastClipboardUrl = url;
+                              });
+                              _extract();
+                            },
+                            child: const Text('USE'),
+                          ),
+                          IconButton(
+                            tooltip: 'Dismiss',
+                            iconSize: 16,
+                            onPressed: () => setState(() {
+                              _lastClipboardUrl = _clipboardUrl;
+                              _clipboardUrl = null;
+                            }),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 260),
                   switchInCurve: Curves.easeOutCubic,
@@ -659,7 +1014,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   _formatDuration(item.durationSeconds!),
               ];
               return ListTile(
-                leading: const HugeIcon(icon: HugeIcons.strokeRoundedMusicNote01),
+                leading:
+                    const HugeIcon(icon: HugeIcons.strokeRoundedMusicNote01),
                 title: Text(
                   details.isEmpty ? 'Audio' : details.first,
                   maxLines: 1,
@@ -809,8 +1165,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     isExpanded: true,
                     borderRadius: BorderRadius.circular(AppRadius.inner),
                     style: AppText.body(12, color: palette.foreground),
-                    icon: HugeIcon(icon: HugeIcons.strokeRoundedArrowDown01,
-                        size: 18, color: palette.mutedForeground),
+                    icon: HugeIcon(
+                        icon: HugeIcons.strokeRoundedArrowDown01,
+                        size: 18,
+                        color: palette.mutedForeground),
                     items: group.items
                         .map((option) => DropdownMenuItem<MediaItem>(
                               value: option,
@@ -837,7 +1195,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
                     onPressed: () => _chooseAudioOnly(group),
-                    icon: const HugeIcon(icon: HugeIcons.strokeRoundedMusicNote01, size: 16),
+                    icon: const HugeIcon(
+                        icon: HugeIcons.strokeRoundedMusicNote01, size: 16),
                     label: Text(audioOptions.length > 1
                         ? 'Audio only (${audioOptions.length} formats)'
                         : 'Download audio only'),
@@ -891,8 +1250,8 @@ class _HomeScreenState extends State<HomeScreen> {
           color: context.palette.muted,
           borderRadius: BorderRadius.circular(AppRadius.inner),
         ),
-        child: HugeIcon(icon: 
-          item.type == 'image'
+        child: HugeIcon(
+          icon: item.type == 'image'
               ? HugeIcons.strokeRoundedImage01
               : item.type == 'audio'
                   ? HugeIcons.strokeRoundedMusicNote01
@@ -973,12 +1332,14 @@ class _HeroCard extends StatelessWidget {
     required this.loading,
     required this.onPaste,
     required this.onExtract,
+    required this.onLongPressExtract,
   });
 
   final TextEditingController controller;
   final bool loading;
   final Future<void> Function() onPaste;
   final Future<void> Function() onExtract;
+  final Future<void> Function() onLongPressExtract;
 
   @override
   Widget build(BuildContext context) {
@@ -1046,8 +1407,10 @@ class _HeroCard extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      HugeIcon(icon: HugeIcons.strokeRoundedLink01,
-                          size: 18, color: AppColors.primary),
+                      HugeIcon(
+                          icon: HugeIcons.strokeRoundedLink01,
+                          size: 18,
+                          color: AppColors.primary),
                       const SizedBox(width: 10),
                       Expanded(
                         child: TextField(
@@ -1101,6 +1464,7 @@ class _HeroCard extends StatelessWidget {
                   child: InkWell(
                     borderRadius: BorderRadius.circular(16),
                     onTap: loading ? null : onExtract,
+                    onLongPress: loading ? null : onLongPressExtract,
                     child: SizedBox(
                       height: 50,
                       child: Row(
@@ -1116,8 +1480,10 @@ class _HeroCard extends StatelessWidget {
                               ),
                             )
                           else
-                            HugeIcon(icon: HugeIcons.strokeRoundedSearch01,
-                                size: 18, color: AppColors.primaryDeep),
+                            HugeIcon(
+                                icon: HugeIcons.strokeRoundedSearch01,
+                                size: 18,
+                                color: AppColors.primaryDeep),
                           const SizedBox(width: 8),
                           Text(
                             loading ? 'Looking for media…' : 'Find media',
@@ -1235,11 +1601,16 @@ class _SelectBox extends StatelessWidget {
             ),
           ),
           child: selected
-              ? const HugeIcon(icon: HugeIcons.strokeRoundedTick02, size: 16, color: Colors.white)
+              ? const HugeIcon(
+                  icon: HugeIcons.strokeRoundedTick02,
+                  size: 16,
+                  color: Colors.white)
               : enabled
                   ? null
-                  : HugeIcon(icon: HugeIcons.strokeRoundedLock,
-                      size: 13, color: palette.mutedForeground),
+                  : HugeIcon(
+                      icon: HugeIcons.strokeRoundedLock,
+                      size: 13,
+                      color: palette.mutedForeground),
         ),
       ),
     );
@@ -1293,8 +1664,8 @@ class _DownloadBar extends StatelessWidget {
                       ),
                       const SizedBox(height: 1),
                       Text('Ready to queue',
-                          style: AppText.body(11,
-                              color: palette.mutedForeground)),
+                          style:
+                              AppText.body(11, color: palette.mutedForeground)),
                     ],
                   ),
                 ),
@@ -1308,7 +1679,8 @@ class _DownloadBar extends StatelessWidget {
                         child: CircularProgressIndicator(
                             strokeWidth: 2, color: Colors.white),
                       )
-                    : const HugeIcon(icon: HugeIcons.strokeRoundedDownload01, size: 18),
+                    : const HugeIcon(
+                        icon: HugeIcons.strokeRoundedDownload01, size: 18),
                 label: const Text('Download'),
               ),
             ],
@@ -1327,10 +1699,9 @@ class _ActiveDownloadsCard extends StatelessWidget {
         animation: DownloadService.instance,
         builder: (context, _) {
           final all = DownloadService.instance.records;
-          final active =
-              all.where((record) => record.state.isActive).toList(
-                    growable: false,
-                  );
+          final active = all.where((record) => record.state.isActive).toList(
+                growable: false,
+              );
           if (active.isEmpty) return const SizedBox.shrink();
           final palette = context.palette;
           final overall =

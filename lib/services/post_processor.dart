@@ -30,6 +30,8 @@ class PostProcessor {
   Future<PostProcessResult> process(
     File file, {
     required String type,
+    bool audioOnly = false,
+    bool separateAudio = false,
   }) async {
     if (type != 'video' && type != 'audio') {
       return PostProcessResult(file: file);
@@ -38,7 +40,7 @@ class PostProcessor {
     var current = file;
     String? warning;
 
-    if (settings.audioOnlyDownloads &&
+    if ((settings.audioOnlyDownloads || audioOnly) &&
         type == 'video' &&
         !_isAudioFile(current)) {
       final target = File('${pathStem(current.path)}-audio.m4a');
@@ -70,6 +72,20 @@ class PostProcessor {
       }
     }
 
+    if (separateAudio &&
+        !audioOnly &&
+        type == 'video' &&
+        !_isAudioFile(current)) {
+      final target = File('${pathStem(current.path)}-audio.m4a');
+      final output = await DeviceResources.instance.extractAudio(
+        current.path,
+        target.path,
+      );
+      if (output == null || !await File(output).exists()) {
+        warning ??= 'Could not save a separate audio file.';
+      }
+    }
+
     final lower = current.path.toLowerCase();
     if (settings.fastStartDownloads &&
         (lower.endsWith('.mp4') || lower.endsWith('.m4a'))) {
@@ -94,5 +110,4 @@ class PostProcessor {
     if (dot < 0) return true;
     return _repairExtensions.contains(name.substring(dot + 1));
   }
-
 }
