@@ -220,6 +220,54 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
                         }
                     }
                 }
+                "installApk" -> {
+                    val path = call.argument<String>("path")
+                    if (path == null) {
+                        result.error("invalid_path", "A file path is required.", null)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        !packageManager.canRequestPackageInstalls()
+                    ) {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:$packageName"),
+                            ),
+                        )
+                        result.error(
+                            "install_permission",
+                            "Allow Linky to install unknown apps, then try again.",
+                            null,
+                        )
+                    } else {
+                        try {
+                            val apk = File(path)
+                            if (!apk.isFile) {
+                                throw IllegalArgumentException("The update file does not exist.")
+                            }
+                            val uri =
+                                FileProvider.getUriForFile(
+                                    this,
+                                    "$packageName.fileprovider",
+                                    apk,
+                                )
+                            val installIntent =
+                                Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(
+                                        uri,
+                                        "application/vnd.android.package-archive",
+                                    )
+                                    addFlags(
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                            Intent.FLAG_ACTIVITY_NEW_TASK,
+                                    )
+                                }
+                            startActivity(installIntent)
+                            result.success(true)
+                        } catch (error: Exception) {
+                            result.error("install_failed", error.message, null)
+                        }
+                    }
+                }
                 "setAsRingtone" -> {
                     val path = call.argument<String>("path")
                     if (path == null) {

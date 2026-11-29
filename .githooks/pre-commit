@@ -1,0 +1,34 @@
+#!/bin/sh
+set -e
+
+pubspec="pubspec.yaml"
+service="lib/services/app_update_service.dart"
+
+version_line=$(grep -m1 '^version:' "$pubspec")
+version=${version_line#version: }
+version=$(printf '%s' "$version" | tr -d '[:space:]')
+
+base=${version%%+*}
+build=${version#*+}
+if [ "$build" = "$version" ]; then
+  build=0
+fi
+
+old_ifs=$IFS
+IFS=.
+set -- $base
+IFS=$old_ifs
+major=${1:-0}
+minor=${2:-0}
+patch=${3:-0}
+patch=$((patch + 1))
+build=$((build + 1))
+
+next="$major.$minor.$patch+$build"
+current="$major.$minor.$patch"
+
+sed -i "s/^version: .*/version: $next/" "$pubspec"
+sed -i "s/static const currentVersion = '[^']*';/static const currentVersion = '$current';/" "$service"
+
+git add "$pubspec" "$service"
+echo "Linky version bumped to $next"

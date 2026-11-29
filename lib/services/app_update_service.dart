@@ -1,20 +1,27 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
+
 class AppUpdateInfo {
   const AppUpdateInfo({
     required this.currentVersion,
     required this.latestVersion,
     required this.url,
     this.notes = '',
+    this.assetUrl,
+    this.assetName,
   });
 
   final String currentVersion;
   final String latestVersion;
   final String url;
   final String notes;
+  final String? assetUrl;
+  final String? assetName;
 
   bool get available => AppUpdateService.isNewer(latestVersion, currentVersion);
+  bool get canInstall => assetUrl != null && assetUrl!.isNotEmpty;
 }
 
 class AppUpdateService {
@@ -23,7 +30,7 @@ class AppUpdateService {
   static final AppUpdateService instance = AppUpdateService._();
 
   static const repository = 'fortunatefogy/X-Tract';
-  static const currentVersion = '0.1.0';
+  static const currentVersion = '0.1.1';
 
   Future<AppUpdateInfo?> check() async {
     final client = HttpClient()
@@ -42,14 +49,80 @@ class AppUpdateService {
       final tag = decoded['tag_name']?.toString() ?? '';
       final url = decoded['html_url']?.toString() ?? '';
       if (tag.isEmpty || url.isEmpty) return null;
+      String? assetUrl;
+      String? assetName;
+      final assets = decoded['assets'];
+      if (assets is List) {
+        for (final asset in assets.whereType<Map>()) {
+          final name = asset['name']?.toString() ?? '';
+          final download = asset['browser_download_url']?.toString() ?? '';
+          if (!name.toLowerCase().endsWith('.apk')) continue;
+          if (download.isEmpty) continue;
+          final lower = name.toLowerCase();
+          if (lower.contains('debug')) continue;
+          assetUrl = download;
+          assetName = name;
+          if (lower.contains('release') || lower.contains('universal')) break;
+        }
+      }
       return AppUpdateInfo(
         currentVersion: currentVersion,
         latestVersion: tag,
         url: url,
         notes: decoded['body']?.toString() ?? '',
+        assetUrl: assetUrl,
+        assetName: assetName,
       );
     } catch (_) {
       return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<File> downloadApk(
+    AppUpdateInfo info, {
+    void Function(double progress)? onProgress,
+  }) async {
+    final url = info.assetUrl;
+    if (url == null || url.isEmpty) {
+      throw const FileSystemException('This release has no APK asset.');
+    }
+    final directory = await getApplicationCacheDirectory();
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}linky-update.apk',
+    );
+    if (await file.exists()) await file.delete();
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 30);
+    try {
+      final request = await client.getUrl(Uri.parse(url));
+      request.headers.set('User-Agent', 'Linky/$currentVersion');
+      final response = await request.close();
+      if (response.statusCode != 200) {
+        throw HttpException(
+          'The update download failed (${response.statusCode}).',
+        );
+      }
+      final total = response.contentLength;
+      final sink = file.openWrite();
+      var received = 0;
+      try {
+        await for (final chunk in response) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0) {
+            onProgress?.call((received / total).clamp(0.0, 1.0));
+          }
+        }
+      } finally {
+        await sink.close();
+      }
+      if (!await file.exists() || await file.length() < 1024) {
+        throw const FileSystemException('The downloaded update is incomplete.');
+      }
+      onProgress?.call(1);
+      return file;
     } finally {
       client.close(force: true);
     }

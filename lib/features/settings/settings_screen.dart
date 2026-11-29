@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +8,7 @@ import 'package:file_selector/file_selector.dart';
 import '../../services/adblock_service.dart';
 import '../../services/app_update_service.dart';
 import '../../services/backup_service.dart';
+import '../../services/device_media_channel.dart';
 import '../../services/download_archive_service.dart';
 import '../../services/download_service.dart';
 import '../../services/export_service.dart';
@@ -316,15 +319,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(l10n.copyLink),
+            child: Text(info.canInstall ? 'Install update' : l10n.copyLink),
           ),
         ],
       ),
     );
-    if (open == true) {
+    if (open != true) return;
+    if (info.canInstall) {
+      await _installUpdate(info);
+    } else {
       await Clipboard.setData(ClipboardData(text: info.url));
       if (!mounted) return;
       _toast(l10n.releaseLinkCopied);
+    }
+  }
+
+  Future<void> _installUpdate(AppUpdateInfo info) async {
+    final progress = ValueNotifier<double>(0);
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Downloading update'),
+          content: ValueListenableBuilder<double>(
+            valueListenable: progress,
+            builder: (context, value, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LinearProgressIndicator(
+                  value: value <= 0 ? null : value,
+                ),
+                const SizedBox(height: 10),
+                Text('${(value * 100).round()}%'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    try {
+      final file = await AppUpdateService.instance.downloadApk(
+        info,
+        onProgress: (value) => progress.value = value,
+      );
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      await DeviceMediaChannel().installApk(file.path);
+    } catch (error) {
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      _toast('Could not install the update: $error');
+    } finally {
+      progress.dispose();
     }
   }
 

@@ -29,4 +29,8 @@ class DeviceMediaChannel {
       {'path': path, 'kind': kind},
     );
   }
+
+  Future<void> installApk(String path) async {
+    await _channel.invokeMethod<bool>('installApk', {'path': path});
+  }
 }
