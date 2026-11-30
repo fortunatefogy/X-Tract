@@ -29,6 +29,7 @@ import 'engine_screen.dart';
 import 'failed_scans_screen.dart';
 import 'observers_screen.dart';
 import 'site_rules_screen.dart';
+import 'vpn_settings_section.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -1394,6 +1395,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
               ],
             ),
+            const VpnSettingsSection(),
             _Group(
               title: l10n.settingsBackup,
               children: [

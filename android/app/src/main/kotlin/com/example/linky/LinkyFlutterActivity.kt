@@ -16,6 +16,7 @@ import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -24,6 +25,7 @@ import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.Settings
 import android.webkit.MimeTypeMap
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import com.chaquo.python.Python
@@ -67,6 +69,14 @@ abstract class LinkyFlutterActivity : AudioServiceFragmentActivity() {
     private val extractorExecutor = Executors.newSingleThreadExecutor()
     private val thumbnailExecutor = Executors.newFixedThreadPool(2)
     private val mediaExecutor = Executors.newFixedThreadPool(4)
+    private var vpnPermissionResult: MethodChannel.Result? = null
+    private val vpnPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { activityResult ->
+        val pending = vpnPermissionResult
+        vpnPermissionResult = null
+        pending?.success(activityResult.resultCode == RESULT_OK)
+    }
 
     protected open val shareModeName: String get() = "main"
     protected open val supportsShare: Boolean get() = false
@@ -90,6 +100,8 @@ abstract class LinkyFlutterActivity : AudioServiceFragmentActivity() {
         }
         shareChannel = null
         extractorChannel = null
+        vpnPermissionResult = null
+        LinkyVpnBridge.detach()
         extractorExecutor.shutdownNow()
         thumbnailExecutor.shutdownNow()
         mediaExecutor.shutdownNow()
@@ -875,6 +887,48 @@ abstract class LinkyFlutterActivity : AudioServiceFragmentActivity() {
                     runOnUiThread {
                         result.error("editor_failed", error.message ?: "Editing failed.", null)
                     }
+                }
+            }
+        }
+        // Only the main activity owns the VPN bridge; the transparent share
+        // activity runs its own Flutter engine and must not steal the channel.
+        if (!supportsShare) {
+            val vpnChannel = MethodChannel(
+                flutterEngine.dartExecutor.binaryMessenger,
+                "linky/vpn",
+            )
+            LinkyVpnBridge.attach(vpnChannel)
+            vpnChannel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "preparePermission" -> {
+                        val intent = VpnService.prepare(this)
+                        if (intent == null) {
+                            result.success(true)
+                        } else {
+                            vpnPermissionResult = result
+                            try {
+                                vpnPermissionLauncher.launch(intent)
+                            } catch (error: Exception) {
+                                vpnPermissionResult = null
+                                result.error("vpn_permission", error.message, null)
+                            }
+                        }
+                    }
+                    "connect" -> {
+                        val config = call.argument<String>("config")
+                        if (config.isNullOrBlank()) {
+                            result.error(
+                                "invalid_config",
+                                "The server configuration is missing.",
+                                null,
+                            )
+                        } else {
+                            result.success(LinkyVpnBridge.start(applicationContext, config))
+                        }
+                    }
+                    "disconnect" -> result.success(LinkyVpnBridge.stop(applicationContext))
+                    "status" -> result.success(LinkyVpnBridge.snapshot())
+                    else -> result.notImplemented()
                 }
             }
         }

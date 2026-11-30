@@ -51,6 +51,13 @@ android {
             }
         }
     }
+    packaging {
+        // The OpenVPN engine execs its bundled binary, so native libraries must be
+        // extracted from the APK rather than loaded in place.
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
     buildTypes {
         release {
             signingConfig = if (hasReleaseKeystore) {
@@ -85,6 +92,7 @@ chaquopy {
 flutter { source = "../.." }
 
 dependencies {
+    implementation(project(":vpnLib"))
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.media3:media3-transformer:1.5.1")
     implementation("androidx.media3:media3-effect:1.5.1")

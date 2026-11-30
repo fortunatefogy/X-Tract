@@ -24,6 +24,7 @@ import 'services/settings_service.dart';
 import 'services/site_rules_service.dart';
 import 'services/storage_service.dart';
 import 'services/suggestions_service.dart';
+import 'services/vpn_service.dart';
 
 void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -88,6 +89,7 @@ Future<void> _initRemaining() async {
     DownloadArchiveService.instance.init().catchError((_) {}),
     DownloadService.instance.init().catchError((_) {}),
     ObserverService.instance.init().catchError((_) {}),
+    VpnService.instance.init().catchError((_) {}),
   ]);
   try {
     await PlatformExtractor().setYoutubeAuth(
