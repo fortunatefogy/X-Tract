@@ -1,7 +1,7 @@
 name: linky
 description: Share a webpage to detect, download, and manage public media.
 publish_to: none
-version: 0.1.10+11
+version: 0.1.12+13
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
