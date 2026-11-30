@@ -180,6 +180,7 @@ class _ShareHostState extends State<ShareHost> {
   Future<void> _closePopup() async {
     if (!widget.startInShareMode) {
       if (mounted) setState(() => _shareMode = false);
+      await SharedLinkChannel.minimizePopup();
       return;
     }
     await SharedLinkChannel.closePopup();
@@ -188,6 +189,7 @@ class _ShareHostState extends State<ShareHost> {
   Future<void> _minimizeAfterDownload(int _) async {
     if (!widget.startInShareMode) {
       if (mounted) setState(() => _shareMode = false);
+      await SharedLinkChannel.minimizePopup();
       return;
     }
     await SharedLinkChannel.minimizePopup();

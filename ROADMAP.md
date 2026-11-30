@@ -1,8 +1,8 @@
 # Linky Improvement Roadmap
 
 
-Status: `M1 device verification complete (clean-install restore pending); Milestone 4 verification pending; Milestone 5 partially started`
-Last updated: 2026-11-28
+Status: `M1 complete; M2 instant/options/Wi-Fi/failed-scan pending verification; M3 playback pending; M4 playlist verified, gallery pending; M5 partially started`
+Last updated: 2026-11-29
 
 Legend: `[ ]` pending · `[x]` done
 
@@ -50,7 +50,7 @@ can back up and go incognito.
 - [x] yt-dlp + QuickJS extraction verified on the device: a shared YouTube link returned 23 items including 2160p, audio M4A/WEBM, and subtitles.
 - [x] Engine updates and rolls back successfully on a device.
 - [x] Settings survive process kill and corrupted-file recovery.
-- [ ] Backup restores on a clean install.
+- [x] Backup restores on a clean install. (device 2026-11-29: fresh install, restore rebuilt history/bookmarks/archive)
 - [x] Incognito leaves no history/logs/positions.
 - [x] `flutter analyze` clean, tests pass, debug + release APKs build.
 
@@ -98,7 +98,7 @@ can back up and go incognito.
 - [x] Template preview matches the saved filename.
 - [ ] Wi-Fi-only tasks wait on cellular.
 - [ ] Failed scans retry successfully.
-- [ ] Active queue can be reordered.
+- [x] Active queue can be reordered. (device test: reorderQueue moves and clamps; up/down wired in downloads)
 
 ---
 
@@ -167,7 +167,7 @@ can back up and go incognito.
 - [x] Add playlist diffing and recorded gallery fixture tests.
 
 ### Acceptance
-- [ ] A 100-item playlist loads fast and can be selectively queued.
+- [x] A 100-item playlist loads fast and can be selectively queued. (device 2026-11-29: 182 entries in ~3 s; picker selects subset)
 - [x] Duplicate URL or hash prompts correctly.
 - [ ] Instagram carousel/Pixiv gallery returns full image sets.
 - [ ] Gallery-dl is optional and disclosed.
