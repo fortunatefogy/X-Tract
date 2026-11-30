@@ -47,6 +47,10 @@ class VpnService extends ChangeNotifier {
   bool _manualStop = false;
   bool _everConnected = false;
   bool _sawProgress = false;
+  bool _wantOn = false;
+  bool _fallingBack = false;
+  int _fallbackCount = 0;
+  static const int _maxFallbacks = 3;
   int _op = 0;
   Timer? _watchdog;
 
@@ -72,13 +76,16 @@ class VpnService extends ChangeNotifier {
 
   bool get isLoadingServers => _loading;
   bool get isBusy =>
+      _state == VpnState.loading ||
       _state == VpnState.preparing ||
       _state == VpnState.connecting ||
       _state == VpnState.reconnecting ||
       _state == VpnState.disconnecting;
 
-  /// True while the toggle should read as "on" (including transitions).
+  /// True while the toggle should read as "on" (including transitions and the
+  /// initial server fetch the user triggered by enabling the VPN).
   bool get isOn =>
+      _wantOn ||
       _state == VpnState.preparing ||
       _state == VpnState.connecting ||
       _state == VpnState.reconnecting ||
@@ -207,6 +214,7 @@ class VpnService extends ChangeNotifier {
 
   Future<void> selectServer(VpnServer server) async {
     final wasOn = isOn;
+    _fallbackCount = 0;
     _selected = server;
     _lastServerIp = server.ip;
     _autoSelect = false;
@@ -231,9 +239,17 @@ class VpnService extends ChangeNotifier {
   Future<void> enable() async {
     if (isOn) return;
     _error = null;
+    _wantOn = true;
+    _fallbackCount = 0;
+    notifyListeners();
     if (_servers.isEmpty) {
       await loadServers();
-      if (_servers.isEmpty) return;
+      if (!_wantOn) return;
+      if (_servers.isEmpty) {
+        _wantOn = false;
+        notifyListeners();
+        return;
+      }
     }
     final server = _selected ?? _servers.first;
     _selected = server;
@@ -242,6 +258,9 @@ class VpnService extends ChangeNotifier {
 
   Future<void> disable() async {
     _op++;
+    _wantOn = false;
+    _fallingBack = false;
+    _fallbackCount = 0;
     _cancelWatchdog();
     _manualStop = true;
     _setState(VpnState.disconnecting, 'Disconnecting…');
@@ -259,6 +278,7 @@ class VpnService extends ChangeNotifier {
       await loadServers(force: true);
     }
     if (_servers.isEmpty) return;
+    _fallbackCount = 0;
     await _connect(_selected ?? _servers.first);
   }
 
@@ -279,6 +299,8 @@ class VpnService extends ChangeNotifier {
     final op = ++_op;
     _manualStop = false;
     _sawProgress = false;
+    _fallingBack = false;
+    _wantOn = true;
     _error = null;
     _resetStats();
     _setState(VpnState.preparing, 'Requesting VPN permission…');
@@ -317,8 +339,39 @@ class VpnService extends ChangeNotifier {
     }
     if (op != _op) return;
     if (!started) {
+      if (_fallback()) return;
       _fail('Could not launch this server. Try another one.');
     }
+  }
+
+  /// Moves to the next-ranked relay when automatic selection is on. Returns
+  /// false when no fallback is possible (manual choice or retry budget spent).
+  bool _fallback() {
+    if (!_autoSelect || _manualStop) return false;
+    if (_fallbackCount >= _maxFallbacks || _servers.length < 2) return false;
+    final current = _selected;
+    var index = current == null
+        ? -1
+        : _servers.indexWhere((server) => server.ip == current.ip);
+    if (index < 0) index = 0;
+    final nextIndex = index + 1;
+    if (nextIndex >= _servers.length) return false;
+    final next = _servers[nextIndex];
+    _fallbackCount++;
+    _fallingBack = true;
+    _selected = next;
+    _lastServerIp = next.ip;
+    unawaited(_persist());
+    _error = null;
+    _cancelWatchdog();
+    _setState(VpnState.reconnecting, 'Trying ${next.label}…');
+    final op = _op;
+    unawaited(_channel.invokeMethod<bool>('disconnect').catchError((_) => false));
+    unawaited(Future<void>.delayed(const Duration(milliseconds: 700), () {
+      if (op != _op || !_wantOn) return;
+      _connect(next);
+    }));
+    return true;
   }
 
   void _startWatchdog(int op) {
@@ -327,6 +380,7 @@ class VpnService extends ChangeNotifier {
       if (op != _op) return;
       if (_state == VpnState.connecting || _state == VpnState.reconnecting) {
         unawaited(_channel.invokeMethod<bool>('disconnect').catchError((_) => false));
+        if (_fallback()) return;
         _fail(
           _everConnected
               ? 'The tunnel dropped and could not recover.'
@@ -356,6 +410,8 @@ class VpnService extends ChangeNotifier {
 
   void _fail(String message) {
     _cancelWatchdog();
+    _wantOn = false;
+    _fallingBack = false;
     _error = message;
     _everConnected = false;
     _connectedSince = null;
@@ -380,10 +436,16 @@ class VpnService extends ChangeNotifier {
     final state = raw['state']?.toString().toUpperCase();
     final message = raw['message']?.toString();
 
+    // While a fallback is scheduled, the old session's exit/auth events are
+    // expected noise and must not cascade into another fallback.
+    if (_fallingBack && level != 'LEVEL_CONNECTED') return;
+
     if (level == 'LEVEL_CONNECTED' ||
         (level == null && state != null && state.contains('CONNECTED') && !state.contains('NOT'))) {
       _cancelWatchdog();
       _everConnected = true;
+      _fallingBack = false;
+      _fallbackCount = 0;
       _connectedSince ??= DateTime.now();
       _error = null;
       _setState(VpnState.connected, 'Connected');
@@ -392,6 +454,7 @@ class VpnService extends ChangeNotifier {
 
     if (level == 'LEVEL_AUTH_FAILED') {
       unawaited(_channel.invokeMethod<bool>('disconnect').catchError((_) => false));
+      if (_fallback()) return;
       _fail('The relay rejected authentication. Try another server.');
       return;
     }
@@ -411,6 +474,7 @@ class VpnService extends ChangeNotifier {
         // (e.g. while switching servers). Progress followed by teardown is a
         // real failure, so surface it immediately.
         if (_sawProgress) {
+          if (_fallback()) return;
           _fail('Could not establish the tunnel. Try another server.');
         }
         return;

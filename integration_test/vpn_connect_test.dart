@@ -21,12 +21,13 @@ void main() {
         reason: 'No usable VPN Gate servers were returned');
     final server = VpnService.instance.servers.first;
     debugPrint(
-      'VPN test: selected ${server.countryLong} ${server.ip} '
+      'VPN test: best ${server.countryLong} ${server.ip} '
       'ping=${server.pingMs}ms speed=${server.speedLabel}',
     );
 
-    await VpnService.instance.setAutoSelect(false);
-    await VpnService.instance.selectServer(server);
+    // Use automatic selection so the app can fall back to the next-best relay
+    // if a volunteer node rejects the handshake.
+    await VpnService.instance.setAutoSelect(true);
     unawaited(VpnService.instance.enable());
 
     final connected = await _waitFor(
@@ -43,6 +44,11 @@ void main() {
     );
 
     debugPrint('VPN test: connected; letting the relay settle');
+    final connectedServer = VpnService.instance.selectedServer;
+    debugPrint(
+      'VPN test: connected via ${connectedServer?.countryLong} '
+      '${connectedServer?.ip}',
+    );
     await Future<void>.delayed(const Duration(seconds: 4));
     await tester.pump();
 

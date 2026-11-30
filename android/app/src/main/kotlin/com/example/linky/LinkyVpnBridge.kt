@@ -28,6 +28,9 @@ object LinkyVpnBridge {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var listenersAttached = false
 
+    @Volatile
+    private var statsEnabled = true
+
     private val stateListener = object : VpnStatus.StateListener {
         override fun updateState(
             state: String?,
@@ -53,24 +56,27 @@ object LinkyVpnBridge {
     }
 
     private val byteListener = VpnStatus.ByteCountListener { input, output, diffIn, diffOut ->
-        mainHandler.post {
-            try {
-                channel?.invokeMethod(
-                    "onVpnStats",
-                    mapOf(
-                        "inBytes" to input,
-                        "outBytes" to output,
-                        "diffIn" to diffIn,
-                        "diffOut" to diffOut,
-                    ),
-                )
-            } catch (_: Exception) {
+        if (statsEnabled) {
+            mainHandler.post {
+                try {
+                    channel?.invokeMethod(
+                        "onVpnStats",
+                        mapOf(
+                            "inBytes" to input,
+                            "outBytes" to output,
+                            "diffIn" to diffIn,
+                            "diffOut" to diffOut,
+                        ),
+                    )
+                } catch (_: Exception) {
+                }
             }
         }
     }
 
     fun attach(methodChannel: MethodChannel) {
         channel = methodChannel
+        statsEnabled = true
         if (listenersAttached) return
         listenersAttached = true
         try {
@@ -83,6 +89,11 @@ object LinkyVpnBridge {
 
     fun detach() {
         channel = null
+    }
+
+    /** Pauses per-second byte forwarding while the app is backgrounded. */
+    fun setForeground(active: Boolean) {
+        statsEnabled = active
     }
 
     fun snapshot(): Map<String, Any?> = mapOf(
