@@ -108,6 +108,9 @@ class SettingsService extends ChangeNotifier {
   bool _showLibraryTab = true;
   bool _showSettingsTab = true;
   String _searchEngine = 'google';
+  String _language = 'system';
+  String _youtubePoToken = '';
+  String _youtubeVisitorData = '';
   String _customSearchUrl = '';
   String _customHomeUrl = '';
   String _suggestionListUrl = '';
@@ -173,6 +176,9 @@ class SettingsService extends ChangeNotifier {
   bool get showDownloadsTab => _showDownloadsTab;
   bool get showLibraryTab => _showLibraryTab;
   bool get showSettingsTab => _showSettingsTab;
+  String get language => _language;
+  String get youtubePoToken => _youtubePoToken;
+  String get youtubeVisitorData => _youtubeVisitorData;
 
   static const searchEnginePresets = <String>[
     'google',
@@ -378,6 +384,10 @@ class SettingsService extends ChangeNotifier {
     _showDownloadsTab = decoded['show_downloads_tab'] as bool? ?? true;
     _showLibraryTab = decoded['show_library_tab'] as bool? ?? true;
     _showSettingsTab = decoded['show_settings_tab'] as bool? ?? true;
+    _language = decoded['language'] as String? ?? 'system';
+    _youtubePoToken = decoded['youtube_po_token'] as String? ?? '';
+    _youtubeVisitorData = decoded['youtube_visitor_data'] as String? ?? '';
+    if (!{'system', 'en', 'es'}.contains(_language)) _language = 'system';
     _searchEngine = decoded['search_engine'] as String? ?? 'google';
     if (!searchEnginePresets.contains(_searchEngine)) {
       _searchEngine = 'google';
@@ -794,6 +804,31 @@ class SettingsService extends ChangeNotifier {
     await _save();
   }
 
+  Future<void> setLanguage(String value) async {
+    if (!{'system', 'en', 'es'}.contains(value) || _language == value) {
+      return;
+    }
+    _language = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setYoutubePoToken(String value) async {
+    final next = value.trim();
+    if (_youtubePoToken == next) return;
+    _youtubePoToken = next;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setYoutubeVisitorData(String value) async {
+    final next = value.trim();
+    if (_youtubeVisitorData == next) return;
+    _youtubeVisitorData = next;
+    notifyListeners();
+    await _save();
+  }
+
   Future<void> setSearchEngine(String value) async {
     if (!searchEnginePresets.contains(value)) return;
     if (_searchEngine == value) return;
@@ -1029,6 +1064,9 @@ class SettingsService extends ChangeNotifier {
         'show_downloads_tab': _showDownloadsTab,
         'show_library_tab': _showLibraryTab,
         'show_settings_tab': _showSettingsTab,
+        'language': _language,
+        'youtube_po_token': _youtubePoToken,
+        'youtube_visitor_data': _youtubeVisitorData,
         'search_engine': _searchEngine,
         'custom_search_url': _customSearchUrl,
         'custom_home_url': _customHomeUrl,

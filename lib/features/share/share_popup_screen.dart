@@ -12,6 +12,7 @@ import '../../services/platform_extractor.dart';
 import '../../services/preset_service.dart';
 import '../../services/settings_service.dart';
 import '../../services/site_rules_service.dart';
+import '../../services/tiktok_resolver.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/media_thumbnail.dart';
 import '../downloads/download_options_sheet.dart';
@@ -129,6 +130,10 @@ class _SharePopupScreenState extends State<SharePopupScreen>
         }
         if (extracted.isEmpty && !MediaExtractor.skipHtmlFallback(url)) {
           extracted = await _extractor.extract(url);
+        }
+        if (extracted.isEmpty && TiktokResolver.isTiktok(url)) {
+          final item = await TiktokResolver.instance.resolve(url);
+          if (item != null) extracted = [item];
         }
         for (final item in extracted) {
           if (!settings.isTypeEnabled(item.type)) continue;

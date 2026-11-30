@@ -28,7 +28,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
-import io.flutter.embedding.android.FlutterFragmentActivity
+import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
@@ -58,7 +58,7 @@ object ExtractorProgress {
     }
 }
 
-abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
+abstract class LinkyFlutterActivity : AudioServiceFragmentActivity() {
     private var pendingSharedText: String? = null
     private var pendingBrowserUrl: String? = null
     private var shareChannel: MethodChannel? = null
@@ -677,6 +677,8 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
                     "updateEngine",
                     "rollbackEngine",
                     "tagAudio",
+                    "tagChapters",
+                    "setYoutubeAuth",
                 )
                 if (call.method != "extractWithYtDlp" &&
                     call.method != "downloadWithYtDlp" &&
@@ -691,8 +693,10 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
                     return@setMethodCallHandler
                 }
                 val tagPath = call.argument<String>("path")
-                if (call.method == "tagAudio" && tagPath.isNullOrBlank()) {
-                    result.error("invalid_path", "An audio file path is required.", null)
+                if ((call.method == "tagAudio" || call.method == "tagChapters") &&
+                    tagPath.isNullOrBlank()
+                ) {
+                    result.error("invalid_path", "A media file path is required.", null)
                     return@setMethodCallHandler
                 }
                 val cookieText = call.argument<String>("cookieText") ?: ""
@@ -717,13 +721,27 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
                             Python.start(AndroidPlatform(applicationContext))
                         }
                         val module = Python.getInstance().getModule(
-                            if (call.method == "tagAudio") "linky_tags" else "linky_ytdlp",
+                            if (call.method == "tagAudio" || call.method == "tagChapters") {
+                                "linky_tags"
+                            } else {
+                                "linky_ytdlp"
+                            },
                         )
                         val output = when (call.method) {
                             "tagAudio" -> module.callAttr(
                                 "tag_audio",
                                 tagPath,
                                 call.argument<String>("metadata") ?: "",
+                            ).toString()
+                            "tagChapters" -> module.callAttr(
+                                "tag_chapters",
+                                tagPath,
+                                call.argument<String>("chapters") ?: "[]",
+                            ).toString()
+                            "setYoutubeAuth" -> module.callAttr(
+                                "set_youtube_auth",
+                                call.argument<String>("poToken") ?: "",
+                                call.argument<String>("visitorData") ?: "",
                             ).toString()
                             "engineInfo" -> module.callAttr("engine_info").toString()
                             "latestEngineVersion" -> module.callAttr(
@@ -764,6 +782,7 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
                                 "downloadWithYtDlp" -> "download_failed"
                                 "engineInfo" -> "engine_info_failed"
                                 "tagAudio" -> "tag_failed"
+                                "tagChapters" -> "tag_failed"
                                 "latestEngineVersion" -> "engine_info_failed"
                                 "updateEngine" -> "engine_update_failed"
                                 "rollbackEngine" -> "engine_rollback_failed"
@@ -947,16 +966,29 @@ abstract class LinkyFlutterActivity : FlutterFragmentActivity() {
         val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
-            .setContentText(if (indeterminate) "Downloading…" else "$progress%")
+            .setContentText(if (indeterminate) "Downloading." else "$progress%")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(downloadsPendingIntent())
         if (indeterminate) {
             builder.setProgress(0, 0, true)
         } else {
-            builder.setProgress(100, progress.coerceIn(0, 100), false)
+            val clamped = progress.coerceIn(0, 100)
+            builder.setProgress(100, clamped, false)
+            if (Build.VERSION.SDK_INT >= 36) {
+                builder.setStyle(
+                    NotificationCompat.ProgressStyle().setProgress(clamped),
+                )
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 36) {
+            builder.setShortCriticalText(
+                if (indeterminate) "Downloading" else "$progress%",
+            )
+            builder.setRequestPromotedOngoing(true)
         }
         manager.notify(notificationId(taskId), builder.build())
     }

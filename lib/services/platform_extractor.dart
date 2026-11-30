@@ -111,6 +111,26 @@ class PlatformExtractor {
     }).timeout(const Duration(seconds: 60));
   }
 
+  Future<void> tagChapters(
+    String path,
+    List<Map<String, dynamic>> chapters,
+  ) async {
+    await _channel.invokeMethod<void>('tagChapters', {
+      'path': path,
+      'chapters': jsonEncode(chapters),
+    }).timeout(const Duration(seconds: 60));
+  }
+
+  Future<void> setYoutubeAuth({
+    String poToken = '',
+    String visitorData = '',
+  }) async {
+    await _channel.invokeMethod<void>('setYoutubeAuth', {
+      'poToken': poToken,
+      'visitorData': visitorData,
+    }).timeout(const Duration(seconds: 20));
+  }
+
   Future<bool> isOnWifi() async {
     try {
       return await _channel.invokeMethod<bool>('isOnWifi') ?? false;

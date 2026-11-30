@@ -1655,6 +1655,23 @@ class DownloadService extends ChangeNotifier {
           warnings.add('Could not embed audio tags.');
         }
       }
+      final chapterPath = processed.file.path.toLowerCase();
+      if (record.chapters.isNotEmpty &&
+          (chapterPath.endsWith('.mp4') ||
+              chapterPath.endsWith('.m4a') ||
+              chapterPath.endsWith('.m4b') ||
+              chapterPath.endsWith('.mov'))) {
+        try {
+          await PlatformExtractor().tagChapters(
+            processed.file.path,
+            [
+              for (final chapter in record.chapters) chapter.toJson(),
+            ],
+          );
+        } catch (_) {
+          warnings.add('Could not embed chapter markers.');
+        }
+      }
       await _writeSidecar(record, processed.file);
       unawaited(_archiveRecord(record, processed.file));
       if (SettingsService.instance.webDavEnabled) {

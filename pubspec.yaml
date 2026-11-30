@@ -1,7 +1,7 @@
 name: linky
 description: Share a webpage to detect, download, and manage public media.
 publish_to: none
-version: 0.1.1+2
+version: 0.1.2+3
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -24,6 +24,12 @@ dependencies:
   file_selector: ^1.0.3
   crypto: ^3.0.6
   cryptography: ^2.7.0
+  workmanager: ^0.9.2
+  just_audio: ^0.10.6
+  audio_service: ^0.18.19
+
+dependency_overrides:
+  workmanager_platform_interface: 0.9.3
 
 dev_dependencies:
   flutter_test:
@@ -32,6 +38,8 @@ dev_dependencies:
   flutter_launcher_icons: ^0.14.1
   flutter_native_splash: ^2.4.1
   path_provider_platform_interface: ^2.1.2
+  integration_test:
+    sdk: flutter
 
 flutter_launcher_icons:
   android: true
@@ -55,6 +63,7 @@ flutter:
   assets:
     - assets/adblock/oisd_small.txt
     - assets/icon/cropped_circle_image.png
+    - assets/js/bgutils.js
   fonts:
     - family: Manrope
       fonts:

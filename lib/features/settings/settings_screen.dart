@@ -13,11 +13,13 @@ import '../../services/download_archive_service.dart';
 import '../../services/download_service.dart';
 import '../../services/export_service.dart';
 import '../../services/preset_service.dart';
+import '../../services/platform_extractor.dart';
 import '../../services/proxy_service.dart';
 import '../../services/secure_dns_service.dart';
 import '../../services/settings_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/suggestions_service.dart';
+import '../../services/youtube_token_service.dart';
 import '../../l10n/app_localizations.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_ui.dart';
@@ -110,6 +112,61 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _openObservers() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const ObserversScreen()),
+    );
+  }
+
+  Future<void> _editYoutubePoToken() async {
+    final value = await _promptText(
+      title: 'YouTube PO token',
+      hint: 'web+https+...',
+      helper: 'Stored only on this device and excluded from backups.',
+      controller: TextEditingController(text: _settings.youtubePoToken),
+    );
+    if (value == null) return;
+    await _settings.setYoutubePoToken(value);
+    await _syncYoutubeAuth();
+  }
+
+  Future<void> _editYoutubeVisitorData() async {
+    final value = await _promptText(
+      title: 'YouTube visitor data',
+      hint: 'Visitor data string',
+      helper: 'Stored only on this device and excluded from backups.',
+      controller: TextEditingController(text: _settings.youtubeVisitorData),
+    );
+    if (value == null) return;
+    await _settings.setYoutubeVisitorData(value);
+    await _syncYoutubeAuth();
+  }
+
+  Future<void> _syncYoutubeAuth() async {
+    try {
+      await PlatformExtractor().setYoutubeAuth(
+        poToken: _settings.youtubePoToken,
+        visitorData: _settings.youtubeVisitorData,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _generateYoutubeAuth() async {
+    _toast('Generating YouTube session…');
+    final result = await YoutubeTokenService.instance.generate();
+    if (!mounted) return;
+    if (result == null) {
+      _toast('Could not generate a YouTube session. Try again later.');
+      return;
+    }
+    await _settings.setYoutubeVisitorData(result.visitorData);
+    final token = result.poToken;
+    if (token != null && token.isNotEmpty) {
+      await _settings.setYoutubePoToken(token);
+    }
+    await _syncYoutubeAuth();
+    if (!mounted) return;
+    _toast(
+      token == null || token.isEmpty
+          ? 'Visitor data refreshed. PO token generation is unavailable.'
+          : 'YouTube PO token and visitor data refreshed.',
     );
   }
 
@@ -579,6 +636,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final l10n = AppLocalizations.of(context);
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -586,34 +644,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
           key: const PageStorageKey('settings-scroll'),
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
           children: [
-            Text('Settings',
+            Text(l10n.settingsTitle,
                 style: AppText.display(30, color: palette.foreground)),
             const SizedBox(height: 2),
-            Text('Tune how Comet finds and saves media.',
+            Text(l10n.settingsSubtitle,
                 style: AppText.body(13, color: palette.mutedForeground)),
             const SizedBox(height: 22),
             _Group(
-              title: 'Appearance',
+              title: l10n.settingsAppearance,
               children: [
                 Padding(
                   padding: const EdgeInsets.all(14),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Theme',
+                      Text(l10n.settingsTheme,
                           style: AppText.body(14, weight: FontWeight.w700)),
                       const SizedBox(height: 10),
                       PillSegment<ThemeMode>(
                         value: _settings.themeMode,
                         onChanged: (mode) => _settings.setThemeMode(mode),
-                        options: const [
-                          PillOption(ThemeMode.light, 'Light'),
-                          PillOption(ThemeMode.dark, 'Dark'),
-                          PillOption(ThemeMode.system, 'System'),
+                        options: [
+                          PillOption(ThemeMode.light, l10n.settingsLight),
+                          PillOption(ThemeMode.dark, l10n.settingsDark),
+                          PillOption(ThemeMode.system, l10n.settingsSystem),
                         ],
                       ),
                       const SizedBox(height: 14),
-                      Text('Accent color',
+                      Text(l10n.settingsAccent,
                           style: AppText.body(14, weight: FontWeight.w700)),
                       const SizedBox(height: 10),
                       Wrap(
@@ -641,40 +699,98 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             _Group(
-              title: 'Navigation',
+              title: l10n.settingsNavigation,
               children: [
                 _SwitchRow(
-                  title: 'Show Downloads tab',
-                  subtitle: 'Hide it to keep the bar shorter',
+                  title: l10n.navShowDownloads,
+                  subtitle: l10n.navHideShort,
                   value: _settings.showDownloadsTab,
                   onChanged: _settings.setShowDownloadsTab,
                 ),
                 _SwitchRow(
-                  title: 'Show Library tab',
-                  subtitle: 'Hide it to keep the bar shorter',
+                  title: l10n.navShowLibrary,
+                  subtitle: l10n.navHideShort,
                   value: _settings.showLibraryTab,
                   onChanged: _settings.setShowLibraryTab,
                 ),
                 _SwitchRow(
-                  title: 'Show Settings tab',
-                  subtitle: 'Home always stays visible',
+                  title: l10n.navShowSettings,
+                  subtitle: l10n.navHomeAlways,
                   value: _settings.showSettingsTab,
                   onChanged: _settings.setShowSettingsTab,
                 ),
               ],
             ),
             _Group(
-              title: 'Security',
+              title: AppLocalizations.of(context).language,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              AppLocalizations.of(context).language,
+                              style: AppText.body(14,
+                                  weight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              AppLocalizations.of(context).languageSubtitle,
+                              style: AppText.body(12,
+                                  color: palette.mutedForeground),
+                            ),
+                          ],
+                        ),
+                      ),
+                      DropdownButton<String>(
+                        value: _settings.language,
+                        underline: const SizedBox.shrink(),
+                        dropdownColor: palette.card,
+                        items: [
+                          DropdownMenuItem(
+                            value: 'system',
+                            child: Text(
+                              AppLocalizations.of(context).languageSystem,
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: 'en',
+                            child: Text(
+                              AppLocalizations.of(context).languageEnglish,
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: 'es',
+                            child: Text(
+                              AppLocalizations.of(context).languageSpanish,
+                            ),
+                          ),
+                        ],
+                        onChanged: (value) {
+                          if (value != null) _settings.setLanguage(value);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            _Group(
+              title: l10n.settingsSecurity,
               children: [
                 _SwitchRow(
-                  title: 'Fingerprint lock',
+                  title: l10n.securityFingerprint,
                   subtitle:
                       'Ask for your fingerprint or screen lock when opening Comet and after leaving it',
                   value: _settings.appLockEnabled,
                   onChanged: _settings.setAppLockEnabled,
                 ),
                 _SwitchRow(
-                  title: 'Library lock',
+                  title: l10n.securityLibrary,
                   subtitle:
                       'Ask for your fingerprint or screen lock before opening the Library',
                   value: _settings.libraryLockEnabled,
@@ -683,10 +799,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             _Group(
-              title: 'Browser',
+              title: l10n.settingsBrowser,
               children: [
                 _DropdownRow<String>(
-                  title: 'Search engine',
+                  title: l10n.browserSearchEngine,
                   subtitle: 'Used for plain-text queries',
                   value: _settings.searchEngine,
                   items: SettingsService.searchEnginePresets
@@ -718,38 +834,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ],
                 _SwitchRow(
-                  title: 'Only show the playing video',
+                  title: l10n.browserOnlyPlaying,
                   subtitle:
                       'Hide other video items detected while a video plays',
                   value: _settings.onlyPlayingVideo,
                   onChanged: _settings.setOnlyPlayingVideo,
                 ),
                 _SwitchRow(
-                  title: 'Filter junk media',
+                  title: l10n.browserFilterJunk,
                   subtitle: 'Hide icons, thumbnails and small images',
                   value: _settings.filterJunkMedia,
                   onChanged: _settings.setFilterJunkMedia,
                 ),
                 _SwitchRow(
-                  title: 'Ask before cross-site redirects',
+                  title: l10n.browserRedirects,
                   subtitle: 'Prompt when a page navigates to another site',
                   value: _settings.redirectPromptEnabled,
                   onChanged: _settings.setRedirectPromptEnabled,
                 ),
                 _SwitchRow(
-                  title: 'Block pop-ups and redirect ads',
+                  title: l10n.browserPopups,
                   subtitle: 'Stop streaming sites from opening extra windows',
                   value: _settings.blockPopups,
                   onChanged: _settings.setBlockPopups,
                 ),
                 _SwitchRow(
-                  title: 'Offer copied links',
+                  title: l10n.browserCopiedLinks,
                   subtitle: 'Show a Download banner when a link is copied',
                   value: _settings.clipboardPrompt,
                   onChanged: _settings.setClipboardPrompt,
                 ),
                 _SwitchRow(
-                  title: 'Desktop mode for new tabs',
+                  title: l10n.browserDesktopMode,
                   subtitle: 'Request full websites with a desktop viewport',
                   value: _settings.desktopMode,
                   onChanged: _settings.setDesktopMode,
@@ -757,15 +873,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             _Group(
-              title: 'Downloads',
+              title: l10n.settingsDownloads,
               children: [
                 _TapRow(
-                  title: 'Active preset',
+                  title: l10n.downloadsActivePreset,
                   subtitle: PresetService.instance.active.name,
                   onTap: _pickPreset,
                 ),
                 _TapRow(
-                  title: 'Site rules',
+                  title: l10n.downloadsSiteRules,
                   subtitle: 'Per-site media filters and folders',
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
@@ -774,7 +890,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 _DropdownRow<String>(
-                  title: 'Save location',
+                  title: l10n.downloadsSaveLocation,
                   subtitle: 'Where completed files are saved',
                   value: _settings.downloadLocation,
                   items: [
@@ -791,7 +907,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                 ),
                 _DropdownRow<int>(
-                  title: 'Parallel downloads',
+                  title: l10n.downloadsParallel,
                   subtitle: 'Files transferring at once',
                   value: _settings.maxSimultaneousDownloads,
                   items: <int>[
@@ -812,7 +928,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                 ),
                 _DropdownRow<int>(
-                  title: 'Parallel connections',
+                  title: l10n.downloadsConnections,
                   subtitle: 'Chunks used per download',
                   value: _settings.downloadThreadCount,
                   items: <int>[
@@ -831,7 +947,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                 ),
                 _DropdownRow<String>(
-                  title: 'Auto folders',
+                  title: l10n.downloadsAutoFolders,
                   subtitle: 'Organise new files by site and/or type',
                   value: _settings.autoFolderMode,
                   items: const [
@@ -848,7 +964,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                 ),
                 _DropdownRow<String>(
-                  title: 'Format sorting',
+                  title: l10n.downloadsFormatSorting,
                   subtitle: 'Default order for quality options',
                   value: _settings.formatSort,
                   items: const [
@@ -861,38 +977,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                 ),
                 _SwitchRow(
-                  title: 'Copy to public Downloads',
+                  title: l10n.downloadsPublicCopy,
                   subtitle: 'Also place a copy in the system Downloads folder',
                   value: _settings.copyToPublicDownloads,
                   onChanged: _settings.setCopyToPublicDownloads,
                 ),
                 _TapRow(
-                  title: 'Open downloads folder',
+                  title: l10n.downloadsOpenFolder,
                   subtitle: 'Browse saved files with a file manager',
                   onTap: _openDownloadsFolder,
                 ),
                 _TapRow(
-                  title: 'Clear temporary files',
+                  title: l10n.downloadsClearTemp,
                   subtitle: 'Remove caches, partial downloads and leftovers',
                   onTap: _clearTemporaryFiles,
                 ),
                 _TapRow(
-                  title: 'Move existing downloads',
+                  title: l10n.downloadsMoveExisting,
                   subtitle: 'Move saved files to the current location',
                   onTap: _moveDownloads,
                 ),
               ],
             ),
             _Group(
-              title: 'Extractor engine',
+              title: l10n.engineExtractor,
               children: [
                 _TapRow(
-                  title: 'Engine status',
+                  title: l10n.engineStatus,
                   subtitle: 'yt-dlp, EJS and QuickJS versions',
                   onTap: _openEngine,
                 ),
                 _DropdownRow<String>(
-                  title: 'Update channel',
+                  title: l10n.engineUpdateChannel,
                   subtitle: 'Stable is safer; nightly gets fixes sooner',
                   value: _settings.engineChannel,
                   items: const [
@@ -904,7 +1020,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                 ),
                 _DropdownRow<String>(
-                  title: 'Auto-check for updates',
+                  title: l10n.engineAutoCheck,
                   subtitle: 'Check for a newer engine in the background',
                   value: _settings.engineAutoCheck,
                   items: const [
@@ -916,23 +1032,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     if (value != null) _settings.setEngineAutoCheck(value);
                   },
                 ),
+                _TapRow(
+                  title: 'Generate YouTube session',
+                  subtitle: 'Fetch visitor data and try to mint a PO token',
+                  onTap: _generateYoutubeAuth,
+                ),
+                _TapRow(
+                  title: 'YouTube PO token',
+                  subtitle: _settings.youtubePoToken.isEmpty
+                      ? 'Not set'
+                      : 'Configured',
+                  onTap: _editYoutubePoToken,
+                ),
+                _TapRow(
+                  title: 'YouTube visitor data',
+                  subtitle: _settings.youtubeVisitorData.isEmpty
+                      ? 'Not set'
+                      : 'Configured',
+                  onTap: _editYoutubeVisitorData,
+                ),
               ],
             ),
             _Group(
-              title: 'Automation',
+              title: l10n.settingsAutomation,
               children: [
                 _TapRow(
-                  title: 'Observers',
+                  title: l10n.automationObservers,
                   subtitle: 'Auto-download new playlist and channel items',
                   onTap: _openObservers,
                 ),
               ],
             ),
             _Group(
-              title: 'Cloud upload',
+              title: l10n.automationCloud,
               children: [
                 _SwitchRow(
-                  title: 'Upload completed downloads',
+                  title: l10n.automationUpload,
                   subtitle:
                       'Send finished files to a WebDAV or Nextcloud server',
                   value: _settings.webDavEnabled,
@@ -966,41 +1101,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             _Group(
-              title: 'Post-processing',
+              title: l10n.settingsPostProcessing,
               children: [
                 _SwitchRow(
-                  title: 'Remux videos to MP4',
+                  title: l10n.postRemux,
                   subtitle: 'Copy tracks into MP4 without re-encoding',
                   value: _settings.remuxDownloads,
                   onChanged: _settings.setRemuxDownloads,
                 ),
                 _SwitchRow(
-                  title: 'Fast-start MP4 files',
+                  title: l10n.postFastStart,
                   subtitle: 'Move the MP4 index to the start',
                   value: _settings.fastStartDownloads,
                   onChanged: _settings.setFastStartDownloads,
                 ),
                 _SwitchRow(
-                  title: 'SponsorBlock skip in player',
+                  title: l10n.postSponsorBlock,
                   subtitle: 'Skip sponsor, intro and outro segments',
                   value: _settings.sponsorBlockEnabled,
                   onChanged: _settings.setSponsorBlockEnabled,
                 ),
                 _SwitchRow(
-                  title: 'Embed audio tags and cover art',
+                  title: l10n.postEmbedTags,
                   subtitle:
                       'Write title, uploader and artwork into audio files',
                   value: _settings.embedMediaTags,
                   onChanged: _settings.setEmbedMediaTags,
                 ),
                 _SwitchRow(
-                  title: 'Repair FLV and stream containers',
+                  title: l10n.postRepair,
                   subtitle: 'Try to remux FLV, TS and similar files',
                   value: _settings.repairStreams,
                   onChanged: _settings.setRepairStreams,
                 ),
                 _SwitchRow(
-                  title: 'Save audio only (M4A)',
+                  title: l10n.postAudioOnly,
                   subtitle: 'Extract the audio track from videos',
                   value: _settings.audioOnlyDownloads,
                   onChanged: _settings.setAudioOnlyDownloads,
@@ -1008,34 +1143,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             _Group(
-              title: 'Detection',
+              title: l10n.settingsDetection,
               children: [
                 _SwitchRow(
-                  title: 'Detect videos',
+                  title: l10n.detectVideos,
                   subtitle: 'Include video and streaming media',
                   value: _settings.detectVideos,
                   onChanged: _settings.setDetectVideos,
                 ),
                 _SwitchRow(
-                  title: 'Detect images',
+                  title: l10n.detectImages,
                   subtitle: 'Include image files and thumbnails',
                   value: _settings.detectImages,
                   onChanged: _settings.setDetectImages,
                 ),
                 _SwitchRow(
-                  title: 'Detect audio',
+                  title: l10n.detectAudio,
                   subtitle: 'Include music and audio-only files',
                   value: _settings.detectAudio,
                   onChanged: _settings.setDetectAudio,
                 ),
                 _SwitchRow(
-                  title: 'Detect documents',
+                  title: l10n.detectDocuments,
                   subtitle: 'Include PDFs, office files and text',
                   value: _settings.detectDocuments,
                   onChanged: _settings.setDetectDocuments,
                 ),
                 _DropdownRow<int>(
-                  title: 'Ignore small media',
+                  title: l10n.detectIgnoreSmall,
                   subtitle:
                       'Skip media smaller than ${_sizeLabel(_settings.minMediaSizeBytes)}',
                   value: _settings.minMediaSizeBytes,
@@ -1055,7 +1190,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                 ),
                 _DropdownRow<int>(
-                  title: 'Gallery minimum resolution',
+                  title: l10n.detectGalleryMin,
                   subtitle: 'Skip gallery images below this short edge',
                   value: _settings.galleryMinShortSide,
                   items: const [0, 480, 720, 1080, 1440]
@@ -1073,7 +1208,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                 ),
                 _DropdownRow<int>(
-                  title: 'Gallery image cap',
+                  title: l10n.detectGalleryCap,
                   subtitle: 'Limit how many images one scan can return',
                   value: _settings.galleryMaxItems,
                   items: const [0, 25, 50, 100, 200]
@@ -1091,23 +1226,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             _Group(
-              title: 'Supported sites',
+              title: l10n.settingsSupportedSites,
               children: [
                 _SwitchRow(
-                  title: 'Only use the supported sites list',
+                  title: l10n.sitesOnlySupported,
                   subtitle: 'Skip extraction for pages outside the list',
                   value: _settings.onlySupportedSites,
                   onChanged: _settings.setOnlySupportedSites,
                 ),
                 _TapRow(
-                  title: 'Remote list URL',
+                  title: l10n.sitesRemoteList,
                   subtitle: _settings.supportedSitesUrl.isEmpty
                       ? 'None · ${SettingsService.defaultSupportedHosts.length} built-in sites'
                       : _settings.supportedSitesUrl,
                   onTap: _editSupportedSitesUrl,
                 ),
                 _TapRow(
-                  title: 'Update remote list',
+                  title: l10n.sitesUpdateList,
                   subtitle:
                       '${_settings.remoteSupportedHosts.length} host(s) loaded',
                   enabled: _settings.supportedSitesUrl.isNotEmpty,
@@ -1118,17 +1253,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             _Group(
-              title: 'Suggestions',
+              title: l10n.settingsSuggestions,
               children: [
                 _TapRow(
-                  title: 'Remote suggestions URL',
+                  title: l10n.suggestionsRemote,
                   subtitle: _settings.suggestionListUrl.isEmpty
                       ? 'None · using history and bookmarks'
                       : _settings.suggestionListUrl,
                   onTap: _editSuggestionListUrl,
                 ),
                 _TapRow(
-                  title: 'Update suggestions',
+                  title: l10n.suggestionsUpdate,
                   subtitle: 'Load page suggestions from the remote list',
                   enabled: _settings.suggestionListUrl.isNotEmpty,
                   onTap: _settings.suggestionListUrl.isEmpty
@@ -1138,7 +1273,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             _Group(
-              title: 'Ad blocker',
+              title: l10n.settingsAdBlock,
               children: [
                 _SwitchRow(
                   title: 'Enable ad blocker',
@@ -1206,7 +1341,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             _Group(
-              title: 'Proxy & DNS',
+              title: l10n.settingsProxyDns,
               children: [
                 _SwitchRow(
                   title: 'Use proxy',
@@ -1260,44 +1395,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             _Group(
-              title: 'Backup',
+              title: l10n.settingsBackup,
               children: [
                 _TapRow(
-                  title: 'Export backup',
+                  title: l10n.backupExport,
                   subtitle: 'Save settings, history, bookmarks, presets, '
                       'rules, observers and queue',
                   onTap: _exportBackup,
                 ),
                 _TapRow(
-                  title: 'Restore backup',
+                  title: l10n.backupRestore,
                   subtitle: 'Merge a Linky backup from a file',
                   onTap: _importBackup,
                 ),
               ],
             ),
             _Group(
-              title: 'Privacy',
+              title: l10n.settingsPrivacy,
               children: [
                 _SwitchRow(
-                  title: 'Incognito mode',
+                  title: l10n.privacyIncognito,
                   subtitle:
                       'Stop saving history, browser sessions, detection logs and playback positions',
                   value: _settings.incognito,
                   onChanged: _settings.setIncognito,
                 ),
                 _TapRow(
-                  title: 'Clear download archive',
+                  title: l10n.privacyClearArchive,
                   subtitle:
                       'Allow previously downloaded media to be queued again',
                   onTap: _clearArchive,
                 ),
                 _TapRow(
-                  title: 'Cookies',
+                  title: l10n.privacyCookies,
                   subtitle: 'View, export or clear site sign-ins',
                   onTap: _openCookies,
                 ),
                 _TapRow(
-                  title: 'Failed links',
+                  title: l10n.privacyFailedLinks,
                   subtitle: 'Retry pages that could not be scanned',
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
@@ -1306,7 +1441,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 _TapRow(
-                  title: 'Detection logs',
+                  title: l10n.privacyDetectionLogs,
                   subtitle: 'Review extraction and detection activity',
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
@@ -1318,10 +1453,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 20),
             _Group(
-              title: 'Updates',
+              title: l10n.settingsUpdates,
               children: [
                 _TapRow(
-                  title: 'Check for updates',
+                  title: l10n.updatesCheck,
                   subtitle: 'Compare with the latest GitHub release',
                   onTap: _checkForUpdates,
                 ),

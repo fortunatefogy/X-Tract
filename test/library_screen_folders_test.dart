@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:linky/features/library/library_screen.dart';
+import 'package:linky/l10n/app_localizations.dart';
 import 'package:linky/services/library_folders.dart';
 import 'package:linky/services/settings_service.dart';
 import 'package:linky/theme/app_theme.dart';
@@ -21,7 +22,12 @@ Future<void> _settle(WidgetTester tester, {int rounds = 20}) async {
 
 Future<void> _pumpLibrary(WidgetTester tester) async {
   await tester.pumpWidget(
-    MaterialApp(theme: AppTheme.dark, home: const LibraryScreen()),
+    MaterialApp(
+      theme: AppTheme.dark,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: const LibraryScreen(),
+    ),
   );
   await _settle(tester);
 }

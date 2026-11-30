@@ -62,6 +62,7 @@ class _ThemedAppState extends State<_ThemedApp> {
   late ThemeMode _themeMode;
   late String _accentColor;
   late bool _matchSystemAccent;
+  late String _language;
   String? _systemAccentId;
 
   @override
@@ -71,6 +72,7 @@ class _ThemedAppState extends State<_ThemedApp> {
     _themeMode = settings.themeMode;
     _accentColor = settings.accentColor;
     _matchSystemAccent = settings.matchSystemAccent;
+    _language = settings.language;
     settings.addListener(_onSettingsChanged);
     if (_matchSystemAccent) unawaited(_loadSystemAccent());
   }
@@ -91,7 +93,8 @@ class _ThemedAppState extends State<_ThemedApp> {
     final settings = SettingsService.instance;
     if (settings.themeMode == _themeMode &&
         settings.accentColor == _accentColor &&
-        settings.matchSystemAccent == _matchSystemAccent) {
+        settings.matchSystemAccent == _matchSystemAccent &&
+        settings.language == _language) {
       return;
     }
     final shouldLoad = settings.matchSystemAccent && !_matchSystemAccent;
@@ -99,6 +102,7 @@ class _ThemedAppState extends State<_ThemedApp> {
       _themeMode = settings.themeMode;
       _accentColor = settings.accentColor;
       _matchSystemAccent = settings.matchSystemAccent;
+      _language = settings.language;
     });
     if (shouldLoad) unawaited(_loadSystemAccent());
   }
@@ -115,6 +119,7 @@ class _ThemedAppState extends State<_ThemedApp> {
       debugShowCheckedModeBanner: false,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      locale: _language == 'system' ? null : Locale(_language),
       themeMode: _themeMode,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,

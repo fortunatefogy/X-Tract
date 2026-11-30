@@ -26,6 +26,7 @@ import '../../services/platform_extractor.dart';
 import '../../services/settings_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/suggestions_service.dart';
+import '../../services/tiktok_resolver.dart';
 import '../../services/detection_log_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/media_thumbnail.dart';
@@ -2664,10 +2665,14 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         pageUrl,
         webViewController: tab.controller,
       );
-      final results = await PlatformExtractor().extract(
+      var results = await PlatformExtractor().extract(
         pageUrl,
         cookieText: cookieText,
       );
+      if (results.isEmpty && TiktokResolver.isTiktok(pageUrl)) {
+        final item = await TiktokResolver.instance.resolve(pageUrl);
+        if (item != null) results = [item];
+      }
       if (!mounted ||
           generation != tab.generation ||
           !_sameSite(tab.url.trim(), pageUrl)) {

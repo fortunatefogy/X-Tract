@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../services/biometric_auth.dart';
 import '../../services/device_media_channel.dart';
 import '../../services/device_resources.dart';
+import '../../l10n/app_localizations.dart';
 import '../../services/download_service.dart';
 import '../../services/export_service.dart';
 import '../../services/library_folders.dart';
@@ -973,6 +974,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final l10n = AppLocalizations.of(context);
     if (_locked && SettingsService.instance.libraryLockEnabled) {
       return _lockedView(context);
     }
@@ -1076,13 +1078,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Text('Library',
+                                        Text(l10n.libraryTitle,
                                             style: AppText.display(30,
                                                 color: palette.foreground)),
                                         const SizedBox(height: 2),
                                         Text(
                                           _folder.isEmpty
-                                              ? 'Your saved media, available offline.'
+                                              ? l10n.librarySubtitle
                                               : _folder.split('/').join(' / '),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
@@ -1148,7 +1150,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 controller: _searchController,
                                 textInputAction: TextInputAction.search,
                                 decoration: InputDecoration(
-                                  hintText: 'Search your files',
+                                  hintText: l10n.librarySearch,
                                   prefixIcon: HugeIcon(
                                     icon: HugeIcons.strokeRoundedSearch01,
                                     color: palette.mutedForeground,
@@ -1166,7 +1168,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               const SizedBox(height: 10),
                               Row(
                                 children: [
-                                  Text('Group',
+                                  Text(l10n.libraryGroup,
                                       style: AppText.label(11,
                                           color: palette.mutedForeground)),
                                   const SizedBox(width: 8),
@@ -1174,22 +1176,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     value: _groupBy,
                                     underline: const SizedBox.shrink(),
                                     dropdownColor: palette.card,
-                                    items: const [
+                                    items: [
                                       DropdownMenuItem(
                                         value: 'none',
-                                        child: Text('None'),
+                                        child: Text(l10n.libraryGroupNone),
                                       ),
                                       DropdownMenuItem(
                                         value: 'type',
-                                        child: Text('Type'),
+                                        child: Text(l10n.libraryGroupType),
                                       ),
                                       DropdownMenuItem(
                                         value: 'site',
-                                        child: Text('Site'),
+                                        child: Text(l10n.libraryGroupSite),
                                       ),
                                       DropdownMenuItem(
                                         value: 'playlist',
-                                        child: Text('Playlist'),
+                                        child: Text(l10n.libraryGroupPlaylist),
                                       ),
                                     ],
                                     onChanged: (value) {
@@ -1203,7 +1205,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               if (_filter == 'all' &&
                                   data.folders.isNotEmpty) ...[
                                 const SizedBox(height: 16),
-                                Text('Folders',
+                                Text(l10n.libraryFolders,
                                     style: AppText.label(11,
                                         color: palette.mutedForeground)),
                                 const SizedBox(height: 10),

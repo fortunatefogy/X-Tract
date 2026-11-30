@@ -50,6 +50,8 @@ class BackupService {
     settings['proxy_enabled'] = false;
     settings.remove('webdav_password');
     settings['webdav_enabled'] = false;
+    settings.remove('youtube_po_token');
+    settings.remove('youtube_visitor_data');
 
     final data = <String, dynamic>{
       'app': 'linky',

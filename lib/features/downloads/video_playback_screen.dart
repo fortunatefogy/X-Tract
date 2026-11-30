@@ -14,6 +14,7 @@ import '../../services/device_resources.dart';
 import '../../services/lyrics_service.dart';
 import '../../services/playback_position_service.dart';
 import '../../services/settings_service.dart';
+import '../../services/background_audio_handler.dart';
 import '../../services/sponsorblock_service.dart';
 import '../../services/subtitle_service.dart';
 import '../../services/video_thumbnail_service.dart';
@@ -477,6 +478,36 @@ class _VideoPlaybackScreenState extends State<VideoPlaybackScreen> {
     }
   }
 
+  Future<void> _playInBackground() async {
+    final handler = BackgroundAudioHandler.instance;
+    if (handler == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Background audio is unavailable.')),
+      );
+      return;
+    }
+    final title = _mediaTitle?.trim().isNotEmpty == true
+        ? _mediaTitle!.trim()
+        : widget.file.uri.pathSegments.last;
+    try {
+      await _controller.pause();
+      await handler.playFile(
+        widget.file,
+        title: title,
+        artist: _mediaArtist,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Playing audio in the background.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not play in the background: $error')),
+      );
+    }
+  }
+
   Future<void> _extractAudioFromFile() async {
     final stem = widget.file.uri.pathSegments.last.replaceFirst(
       RegExp(r'\.[^.]+$'),
@@ -721,6 +752,12 @@ class _VideoPlaybackScreenState extends State<VideoPlaybackScreen> {
                 ),
               if (_isAudio)
                 ListTile(
+                  leading: const Icon(Icons.headphones_rounded),
+                  title: const Text('Play in background'),
+                  onTap: () => Navigator.of(context).pop('backgroundAudio'),
+                ),
+              if (_isAudio)
+                ListTile(
                   leading: const Icon(Icons.ring_volume_rounded),
                   title: const Text('Set as ringtone'),
                   onTap: () => Navigator.of(context).pop('ringtone'),
@@ -759,6 +796,8 @@ class _VideoPlaybackScreenState extends State<VideoPlaybackScreen> {
         await _shareThumbnail();
       case 'audio':
         await _extractAudioFromFile();
+      case 'backgroundAudio':
+        await _playInBackground();
       case 'ringtone':
         await _setAsRingtone('ringtone');
       case 'notificationSound':

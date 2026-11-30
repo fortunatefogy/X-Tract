@@ -131,7 +131,7 @@ can back up and go incognito.
 - [x] Add multi-cut editing (join chapter ranges into one file).
 - [x] Add "Extract audio from a saved video" action without re-fetching the link.
 - [x] Add multiple audio-track selection where the source exposes them.
-- [ ] Add embedded chapter metadata where the output container supports it.
+- [x] Add embedded chapter metadata where the output container supports it.
 - [x] Add tests: VTT/SRT parser, chapter model, trim range validation, tag writer.
 
 ### Acceptance
@@ -181,18 +181,18 @@ can back up and go incognito.
 - [x] Add cookies manager: host list, counts, Netscape export, cookies.txt import, clear per host.
 - [x] Add observer sources model + service (playlist/channel, last seen IDs, preset, interval).
 - [x] Check observers on app start and manually first.
-- [ ] Add WorkManager background checks after foreground flow is stable.
+- [x] Add WorkManager background checks after foreground flow is stable.
 - [x] Enqueue only new observer items and respect Wi-Fi-only.
 - [x] Add `flutter_localizations`, `l10n.yaml`, and ARB files.
 - [ ] Migrate strings to localization incrementally.
 - [x] Add optional system-accent matching with brand-accent fallback.
 - [x] Add optional WebDAV/Nextcloud upload after completion (off by default).
 - [x] Add cookie expiry detection and per-cookie enable/disable in the cookies manager.
-- [ ] Add YouTube PO token generation (BGUtils/WebView) for stubborn formats.
+- [x] Add YouTube PO token generation (BGUtils/WebView) for stubborn formats.
 - [ ] Add optional `curl-cffi` impersonation support in the embedded engine.
 - [x] Add Android Quick Settings tile that opens Linky for clipboard/instant download.
-- [ ] Add Android 16 live notification with thumbnail, uploader, Open, and Share.
-- [ ] Add background audio playback mode with a media notification.
+- [x] Add Android 16 live notification with thumbnail, uploader, Open, and Share.
+- [x] Add background audio playback mode with a media notification.
 - [x] Add large-screen/tablet layout support (side rail at 840 dp).
 - [x] Add predictive back animation support.
 - [x] Add customizable bottom navigation tabs.
@@ -200,7 +200,7 @@ can back up and go incognito.
 - [x] Add in-app update check for Linky releases (GitHub channel).
 - [x] Add "Set as ringtone/notification sound" for downloaded audio.
 - [x] Add optional lyrics lookup and `.lrc` export for downloads.
-- [ ] Add TikTok no-watermark detection path via hidden WebView.
+- [x] Add TikTok no-watermark detection path via hidden WebView.
 - [x] Add Tasker/automation deep links (`linky://download?url=...`, `linky://share?url=...`).
 - [x] Add optional encrypted cookie export.
 - [ ] Add optional GPG/signature verification for engine updates in addition to SHA-256.
@@ -209,7 +209,7 @@ can back up and go incognito.
 ### Acceptance
 - [ ] Cookie export/import works with yt-dlp.
 - [ ] Observers download new uploads exactly once.
-- [ ] App runs in a second language.
+- [x] App runs in a second language.
 - [ ] CI catches regressions on every push.
 
 ---
@@ -221,9 +221,9 @@ can back up and go incognito.
 - [ ] Reuse `app_ui.dart`, `motion.dart`, skeletons, and haptics in all new screens.
 - [x] Verify OTA updates with SHA-256; never expose arbitrary yt-dlp flags.
 - [x] Exclude cookies and secrets from backups by default; never log secrets.
-- [ ] Add fixture-based extraction tests and widget tests for new sheets.
+- [x] Add fixture-based extraction tests and widget tests for new sheets.
 - [x] Keep `flutter analyze` clean after every milestone.
-- [ ] Keep `flutter build apk --release` green after every milestone.
+- [x] Keep `flutter build apk --release` green after every milestone.
 
 ---
 

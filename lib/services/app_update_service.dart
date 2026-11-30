@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 
 class AppUpdateInfo {
@@ -11,6 +12,7 @@ class AppUpdateInfo {
     this.notes = '',
     this.assetUrl,
     this.assetName,
+    this.digest,
   });
 
   final String currentVersion;
@@ -19,6 +21,7 @@ class AppUpdateInfo {
   final String notes;
   final String? assetUrl;
   final String? assetName;
+  final String? digest;
 
   bool get available => AppUpdateService.isNewer(latestVersion, currentVersion);
   bool get canInstall => assetUrl != null && assetUrl!.isNotEmpty;
@@ -30,7 +33,7 @@ class AppUpdateService {
   static final AppUpdateService instance = AppUpdateService._();
 
   static const repository = 'fortunatefogy/X-Tract';
-  static const currentVersion = '0.1.1';
+  static const currentVersion = '0.1.2';
 
   Future<AppUpdateInfo?> check() async {
     final client = HttpClient()
@@ -51,6 +54,7 @@ class AppUpdateService {
       if (tag.isEmpty || url.isEmpty) return null;
       String? assetUrl;
       String? assetName;
+      String? digest;
       final assets = decoded['assets'];
       if (assets is List) {
         for (final asset in assets.whereType<Map>()) {
@@ -62,6 +66,7 @@ class AppUpdateService {
           if (lower.contains('debug')) continue;
           assetUrl = download;
           assetName = name;
+          digest = asset['digest']?.toString();
           if (lower.contains('release') || lower.contains('universal')) break;
         }
       }
@@ -72,6 +77,7 @@ class AppUpdateService {
         notes: decoded['body']?.toString() ?? '',
         assetUrl: assetUrl,
         assetName: assetName,
+        digest: digest,
       );
     } catch (_) {
       return null;
@@ -120,6 +126,17 @@ class AppUpdateService {
       }
       if (!await file.exists() || await file.length() < 1024) {
         throw const FileSystemException('The downloaded update is incomplete.');
+      }
+      final expected = info.digest;
+      if (expected != null && expected.startsWith('sha256:')) {
+        final actual = sha256.bind(file.openRead());
+        final hash = (await actual.first).toString();
+        if (hash != expected.substring('sha256:'.length)) {
+          await file.delete();
+          throw const FileSystemException(
+            'The update failed its SHA-256 check.',
+          );
+        }
       }
       onProgress?.call(1);
       return file;

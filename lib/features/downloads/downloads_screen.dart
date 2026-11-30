@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../../services/device_media_channel.dart';
 import '../../services/download_service.dart';
 import '../../services/shell_navigation.dart';
@@ -187,10 +188,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   }
 
   Future<void> _clearFinishedWithConfirm() async {
+    final l10n = AppLocalizations.of(context);
     final confirmed = await _confirm(
-      'Clear finished downloads?',
-      'Completed and failed entries will be removed from this list. '
-          'Saved files are kept in your library.',
+      l10n.downloadsClearTitle,
+      l10n.downloadsClearMessage,
     );
     if (confirmed && mounted) {
       DownloadService.instance.clearFinished();
@@ -226,6 +227,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final l10n = AppLocalizations.of(context);
     final downloads = DownloadService.instance;
     final query = _query.trim().toLowerCase();
     final all = downloads.records
@@ -277,7 +279,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Downloads',
+                      Text(l10n.downloadsTitle,
                           style:
                               AppText.display(30, color: palette.foreground)),
                       const SizedBox(height: 2),
@@ -291,7 +293,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                   ),
                 ),
                 PopupMenuButton<String>(
-                  tooltip: 'Queue tools',
+                  tooltip: l10n.downloadsQueueTools,
                   icon: HugeIcon(
                       icon: HugeIcons.strokeRoundedMoreHorizontal,
                       color: palette.foreground),
@@ -314,48 +316,48 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           record.state == DownloadState.running ||
                           record.state == DownloadState.queued ||
                           record.state == DownloadState.retrying),
-                      child: const Text('Pause all'),
+                      child: Text(l10n.downloadsPauseAll),
                     ),
                     PopupMenuItem(
                       value: 'resumeAll',
                       enabled: active.any(
                           (record) => record.state == DownloadState.paused),
-                      child: const Text('Resume all'),
+                      child: Text(l10n.downloadsResumeAll),
                     ),
                     PopupMenuItem(
                       value: 'retryAll',
                       enabled: failures.isNotEmpty,
-                      child: const Text('Retry all failed'),
+                      child: Text(l10n.downloadsRetryAll),
                     ),
                     PopupMenuItem(
                       value: 'clear',
                       enabled: completed.isNotEmpty || failures.isNotEmpty,
-                      child: const Text('Clear finished'),
+                      child: Text(l10n.downloadsClearFinished),
                     ),
                     const PopupMenuDivider(),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'openFolder',
-                      child: Text('Open downloads folder'),
+                      child: Text(l10n.downloadsOpenFolder),
                     ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'move',
-                      child: Text('Move downloads'),
+                      child: Text(l10n.downloadsMove),
                     ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'export',
-                      child: Text('Export queue'),
+                      child: Text(l10n.downloadsExportQueue),
                     ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'exportHistory',
-                      child: Text('Copy download history'),
+                      child: Text(l10n.downloadsCopyHistory),
                     ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'import',
-                      child: Text('Import queue'),
+                      child: Text(l10n.downloadsImportQueue),
                     ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'importHistory',
-                      child: Text('Import download history'),
+                      child: Text(l10n.downloadsImportHistory),
                     ),
                   ],
                 ),
@@ -365,7 +367,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             TextField(
               onChanged: (value) => setState(() => _query = value),
               decoration: InputDecoration(
-                hintText: 'Search downloads',
+                hintText: l10n.downloadsSearch,
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 isDense: true,
                 filled: true,
@@ -450,11 +452,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     if (active.isEmpty && failures.isEmpty && completed.isEmpty) {
       return [
         const SizedBox(height: 24),
-        const EmptyState(
+        EmptyState(
           icon: HugeIcons.strokeRoundedDownload04,
-          title: 'No active downloads',
-          message:
-              'Queue media from Home. Finished files are saved in your Library.',
+          title: AppLocalizations.of(context).downloadsEmptyTitle,
+          message: AppLocalizations.of(context).downloadsEmptyMessage,
         ),
       ];
     }

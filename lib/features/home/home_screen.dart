@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../models/download_options.dart';
 import '../../models/media_item.dart';
+import '../../l10n/app_localizations.dart';
 import '../../services/bookmarks_service.dart';
 import '../../services/detection_log_service.dart';
 import '../../services/download_service.dart';
@@ -15,6 +16,7 @@ import '../../services/preset_service.dart';
 import '../../services/platform_extractor.dart';
 import '../../services/settings_service.dart';
 import '../../services/site_rules_service.dart';
+import '../../services/tiktok_resolver.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_ui.dart';
 import '../../widgets/media_thumbnail.dart';
@@ -284,6 +286,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           }
           if (extracted.isEmpty && !MediaExtractor.skipHtmlFallback(url)) {
             extracted = await _extractor.extract(url);
+          }
+          if (extracted.isEmpty && TiktokResolver.isTiktok(url)) {
+            final item = await TiktokResolver.instance.resolve(url);
+            if (item != null) extracted = [item];
           }
           for (final item in extracted) {
             if (!settings.isTypeEnabled(item.type)) continue;
@@ -578,6 +584,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final l10n = AppLocalizations.of(context);
     final groups = _groups();
     final selectable =
         groups.where((group) => group.downloadable).toList(growable: false);
@@ -629,12 +636,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '$_greeting, welcome back',
+                            '$_greeting, ${l10n.homeWelcome}',
                             style: AppText.body(13,
                                 color: palette.mutedForeground),
                           ),
                           const SizedBox(height: 4),
-                          Text('Find any media',
+                          Text(l10n.homeFindMedia,
                               style: AppText.display(32,
                                   color: palette.foreground)),
                         ],
@@ -642,7 +649,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                     RoundIconButton(
                       icon: HugeIcons.strokeRoundedPlaylist01,
-                      tooltip: 'Playlist',
+                      tooltip: l10n.homePlaylist,
                       size: 44,
                       onPressed: _openPlaylist,
                     ),
@@ -666,7 +673,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              'Incognito',
+                              l10n.homeIncognito,
                               style: AppText.body(
                                 10,
                                 weight: FontWeight.w700,
@@ -680,7 +687,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ],
                     RoundIconButton(
                       icon: HugeIcons.strokeRoundedBookmark01,
-                      tooltip: 'Bookmarks',
+                      tooltip: l10n.homeBookmarks,
                       size: 44,
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -1343,6 +1350,7 @@ class _HeroCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return ClipRRect(
       borderRadius: BorderRadius.circular(28),
       child: Stack(
@@ -1388,13 +1396,13 @@ class _HeroCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'SMART LINK SCAN',
+                  l10n.heroLabel,
                   style: AppText.label(11,
                       color: Colors.white.withValues(alpha: 0.85)),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Paste. Detect. Download.',
+                  l10n.heroTitle,
                   style: AppText.display(20, color: Colors.white),
                 ),
                 const SizedBox(height: 14),
@@ -1429,7 +1437,7 @@ class _HeroCard extends StatelessWidget {
                             border: InputBorder.none,
                             enabledBorder: InputBorder.none,
                             focusedBorder: InputBorder.none,
-                            hintText: 'Paste a webpage or media link',
+                            hintText: l10n.heroHint,
                             hintStyle:
                                 AppText.body(13, color: AppColors.slateLight),
                           ),
@@ -1448,7 +1456,7 @@ class _HeroCard extends StatelessWidget {
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
                         child: Text(
-                          'Paste',
+                          l10n.heroPaste,
                           style: AppText.body(12,
                               weight: FontWeight.w700,
                               color: AppColors.primarySoftForeground),

@@ -6,6 +6,7 @@ import '../../services/biometric_auth.dart';
 import '../../services/download_service.dart';
 import '../../services/library_lock.dart';
 import '../../services/settings_service.dart';
+import '../../l10n/app_localizations.dart';
 import '../../services/shell_navigation.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/motion.dart';
@@ -246,7 +247,7 @@ class __CometBottomBarState extends State<_CometBottomBar> {
                   child: _NavItem(
                     icon: tab.icon,
                     activeIcon: tab.activeIcon,
-                    label: tab.label,
+                    label: _tabLabel(AppLocalizations.of(context), tab),
                     selected: widget.index == tab.index,
                     badge: tab.index == 1 ? activeDownloads : 0,
                     onTap: () => widget.onTap(tab.index),
@@ -322,7 +323,7 @@ class __CometSideBarState extends State<_CometSideBar> {
                 child: _NavItem(
                   icon: tab.icon,
                   activeIcon: tab.activeIcon,
-                  label: tab.label,
+                  label: _tabLabel(AppLocalizations.of(context), tab),
                   selected: widget.index == tab.index,
                   badge: tab.index == 1 ? activeDownloads : 0,
                   onTap: () => widget.onTap(tab.index),
@@ -436,3 +437,11 @@ class _ShellTab {
   final List<List<dynamic>> activeIcon;
   final String label;
 }
+
+String _tabLabel(AppLocalizations l10n, _ShellTab tab) => switch (tab.index) {
+      0 => l10n.tabHome,
+      1 => l10n.tabDownloads,
+      2 => l10n.tabLibrary,
+      3 => l10n.tabSettings,
+      _ => tab.label,
+    };

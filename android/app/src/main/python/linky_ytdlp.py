@@ -2538,6 +2538,31 @@ def _write_cookie_file(cookie_text):
     return path
 
 
+_YOUTUBE_AUTH = {"po_token": "", "visitor_data": ""}
+
+
+def set_youtube_auth(po_token="", visitor_data=""):
+    _YOUTUBE_AUTH["po_token"] = str(po_token or "").strip()
+    _YOUTUBE_AUTH["visitor_data"] = str(visitor_data or "").strip()
+    return "ok"
+
+
+def _apply_youtube_auth(options):
+    po_token = _YOUTUBE_AUTH.get("po_token") or ""
+    visitor_data = _YOUTUBE_AUTH.get("visitor_data") or ""
+    if not po_token and not visitor_data:
+        return options
+    extractor_args = dict(options.get("extractor_args") or {})
+    youtube = dict(extractor_args.get("youtube") or {})
+    if po_token:
+        youtube["po_token"] = [po_token]
+    if visitor_data:
+        youtube["visitor_data"] = [visitor_data]
+    extractor_args["youtube"] = youtube
+    options["extractor_args"] = extractor_args
+    return options
+
+
 def _extract_info(raw_url, cookie_path):
     global _last_extract_error
     _last_extract_error = ""
@@ -2554,6 +2579,7 @@ def _extract_info(raw_url, cookie_path):
         "retries": 2,
         "cachedir": _cache_dir() or False,
     }
+    options = _apply_youtube_auth(options)
     js_runtimes = _js_runtime_options()
     if js_runtimes:
         options["js_runtimes"] = js_runtimes
@@ -2631,6 +2657,7 @@ def extract_playlist(raw_url, cookie_text=""):
         "retries": 2,
         "cachedir": _cache_dir() or False,
     }
+    options = _apply_youtube_auth(options)
     js_runtimes = _js_runtime_options()
     if js_runtimes:
         options["js_runtimes"] = js_runtimes
@@ -2920,6 +2947,7 @@ def _ytdlp_options(cookie_path):
         "cachedir": _cache_dir() or False,
         "noprogress": True,
     }
+    options = _apply_youtube_auth(options)
     js_runtimes = _js_runtime_options()
     if js_runtimes:
         options["js_runtimes"] = js_runtimes

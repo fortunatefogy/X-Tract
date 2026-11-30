@@ -1,9 +1,12 @@
 import 'dart:async';
 
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import 'package:workmanager/workmanager.dart';
 
 import 'app.dart';
 import 'services/adblock_service.dart';
+import 'services/background_audio_handler.dart';
 import 'services/bookmarks_service.dart';
 import 'services/browser_session_service.dart';
 import 'services/download_archive_service.dart';
@@ -11,8 +14,10 @@ import 'services/download_service.dart';
 import 'services/engine_update_service.dart';
 import 'services/failed_scan_service.dart';
 import 'services/history_service.dart';
+import 'services/observer_background.dart';
 import 'services/observer_service.dart';
 import 'services/preset_service.dart';
+import 'services/platform_extractor.dart';
 import 'services/playback_position_service.dart';
 import 'services/proxy_service.dart';
 import 'services/settings_service.dart';
@@ -47,6 +52,19 @@ void main(List<String> args) async {
 
   await SettingsService.instance.init();
   await StorageService.instance.init();
+  try {
+    await Workmanager().initialize(observerCallbackDispatcher);
+  } catch (_) {}
+  try {
+    await AudioService.init(
+      builder: BackgroundAudioHandler.new,
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'com.example.linky.audio',
+        androidNotificationChannelName: 'Audio playback',
+        androidNotificationOngoing: true,
+      ),
+    );
+  } catch (_) {}
   runApp(const CometApp());
   // Start the remaining services only after the first frame is painted so the
   // home screen appears immediately instead of waiting for disk/engine work.
@@ -71,6 +89,13 @@ Future<void> _initRemaining() async {
     DownloadService.instance.init().catchError((_) {}),
     ObserverService.instance.init().catchError((_) {}),
   ]);
+  try {
+    await PlatformExtractor().setYoutubeAuth(
+      poToken: SettingsService.instance.youtubePoToken,
+      visitorData: SettingsService.instance.youtubeVisitorData,
+    );
+  } catch (_) {}
   unawaited(EngineUpdateService.instance.maybeAutoCheck());
   unawaited(ObserverService.instance.checkAll(onlyDue: true));
+  unawaited(scheduleObserverChecks().catchError((_) {}));
 }
