@@ -19,11 +19,15 @@ jobs:
           flutter-version: '3.32.5'
           cache: true
       - run: flutter pub get
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "ndk;27.0.12077973"
       - run: flutter analyze --no-pub
       - run: flutter test
-      - run: flutter build apk --debug
+      - name: Build debug APK
+        run: |
+          if ! flutter build apk --debug > build-debug.log 2>&1; then
+            tail -n 40 build-debug.log
+            echo "::error::$(tail -n 3 build-debug.log | tr '\n' ' ')"
+            exit 1
+          fi
       - run: flutter build apk --release
 
   python:
