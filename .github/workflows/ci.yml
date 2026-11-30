@@ -24,8 +24,8 @@ jobs:
       - name: Build debug APK
         run: |
           if ! flutter build apk --debug > build-debug.log 2>&1; then
-            tail -n 40 build-debug.log
-            echo "::error::$(tail -n 3 build-debug.log | tr '\n' ' ')"
+            tail -n 120 build-debug.log
+            echo "::error::$(grep -iE 'error|failed|exception|what went wrong|cause' build-debug.log | tail -n 25 | tr '\n' ' ' | cut -c1-60000)"
             exit 1
           fi
       - run: flutter build apk --release
