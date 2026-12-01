@@ -406,6 +406,20 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
           return area >= larger;
         } catch (_) { return false; }
       };
+      const clipUrlFor = (element) => {
+        try {
+          let node = element;
+          for (let i = 0; i < 10 && node; i++, node = node.parentElement) {
+            if (node.tagName === 'A') {
+              const href = node.getAttribute('href') || node.href || '';
+              if (/\/status\/|\/reel\/|\/watch\/?\?v=|\/videos?\//.test(href)) {
+                return new URL(href, location.href).href;
+              }
+            }
+          }
+        } catch (_) {}
+        return null;
+      };
       const reportMedia = (element) => {
         try {
           if (!element || !element.currentSrc) return;
@@ -413,6 +427,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
           report(element.currentSrc, '', {
             kind,
             isPlaying: kind === 'video' && isVisiblePlaying(element),
+            page: clipUrlFor(element) || location.href,
             foundIn: 'media element',
             durationSeconds: Number.isFinite(element.duration) ? element.duration : null,
             size: sizeFor(element.currentSrc),
@@ -453,6 +468,9 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
           if (scrollTimer) clearTimeout(scrollTimer);
           scrollTimer = setTimeout(reportVisiblePlaying, 250);
         }, true);
+        if (!window.__linkyVisibleTimer) {
+          window.__linkyVisibleTimer = setInterval(reportVisiblePlaying, 2500);
+        }
       } catch (_) {}
       try {
         if (!window.__linkyMseHooks && window.MediaSource) {
@@ -935,6 +953,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         desktopMode: SettingsService.instance.desktopMode,
       ),
     );
+    _syncMediaPlaybackPolicy(_tab, widget.initialUrl);
     _addressController.text = _tab.showHome ? '' : _tab.url;
     _addressFocus.addListener(_onAddressFocusChanged);
     WidgetsBinding.instance.addObserver(this);
@@ -966,6 +985,9 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
           .toInt();
       _addressController.text = _tab.showHome ? '' : _tab.url;
     });
+    for (final tab in _tabs) {
+      _syncMediaPlaybackPolicy(tab, tab.url);
+    }
   }
 
   void _persistSession() {
@@ -1116,6 +1138,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       desktopMode: SettingsService.instance.desktopMode,
       openerId: openerId,
     );
+    _syncMediaPlaybackPolicy(tab, url);
     setState(() {
       _tabs.add(tab);
       _activeIndex = _tabs.length - 1;
@@ -1197,6 +1220,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     final uri = looksLikeAddress ? _webUri(input) : null;
     final destination = uri ?? _searchUri(input);
     _addressController.text = destination.toString();
+    _syncMediaPlaybackPolicy(_tab, destination.toString());
     _tab.allowNextNavigation = true;
     _tab.showHome = false;
     _addressFocus.unfocus();
@@ -2168,6 +2192,23 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         host == 'fb.watch';
   }
 
+  /// Reel/short-video feeds start the next clip while the user scrolls, which
+  /// is not a user gesture. Those sites need gesture-free (usually muted)
+  /// autoplay or the next clip never starts.
+  bool _allowsGestureFreePlayback(String rawUrl) {
+    if (_isFacebookPage(rawUrl)) return true;
+    final host = Uri.tryParse(rawUrl)?.host.toLowerCase() ?? '';
+    if (host.isEmpty) return false;
+    return host == 'x.com' ||
+        host.endsWith('.x.com') ||
+        host == 'twitter.com' ||
+        host.endsWith('.twitter.com') ||
+        host == 'instagram.com' ||
+        host.endsWith('.instagram.com') ||
+        host == 'tiktok.com' ||
+        host.endsWith('.tiktok.com');
+  }
+
   bool _isJunkImage(String url, int? width, int? height, String? foundIn) {
     if (foundIn == 'post images') return false;
     if ((width != null && width > 0 && width < 300) ||
@@ -2272,6 +2313,25 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         if (authoritative) return;
       }
     }
+    var playing = isPlaying;
+    if (!playing && kind == 'video' && foundIn == 'facebook embed') {
+      // Facebook exposes HD/SD embed MP4s immediately. If the player is a
+      // resolving blob for the same reel, promote the embed to the playing item
+      // so the user gets a direct, downloadable source without waiting.
+      final page = sourcePage ?? tab.url;
+      final hasPlayingBlob = tab.candidates.values.any((item) =>
+          item.type == 'video' &&
+          item.isPlaying &&
+          item.url.startsWith('blob:') &&
+          _sameClipPage(item.sourcePage, page));
+      if (hasPlayingBlob) playing = true;
+    }
+    if (playing &&
+        kind == 'video' &&
+        url.startsWith('blob:') &&
+        _promoteDirectForBlob(tab, url, sourcePage ?? tab.url)) {
+      return;
+    }
     if (kind == 'video' && url.startsWith('blob:')) {
       if (tab.preferredDirectBlobs.contains(url)) return;
       final hasExtractorVideo = tab.candidates.values.any((item) =>
@@ -2279,27 +2339,27 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       final host = Uri.tryParse(tab.url.trim())?.host.toLowerCase() ?? '';
       final isYouTube = host.endsWith('youtube.com') || host == 'youtu.be';
       if (isYouTube) {
-        if (tab.blobVideoPlaying != isPlaying) {
-          tab.blobVideoPlaying = isPlaying;
+        if (tab.blobVideoPlaying != playing) {
+          tab.blobVideoPlaying = playing;
           _scheduleCandidateRefresh(tab);
         }
         return;
       }
-      if (hasExtractorVideo && !isPlaying) {
+      if (hasExtractorVideo && !playing) {
         if (tab.blobVideoPlaying) {
           tab.blobVideoPlaying = false;
           _scheduleCandidateRefresh(tab);
         }
         return;
       }
-      if (isPlaying && !tab.blobVideoPlaying) {
+      if (playing && !tab.blobVideoPlaying) {
         tab.blobVideoPlaying = true;
         _scheduleCandidateRefresh(tab);
       }
     }
     // Only one video can be "currently playing"; a new play event clears the
     // previous one so Reels scrolling always points at the visible video.
-    if (kind == 'video' && isPlaying) {
+    if (kind == 'video' && playing) {
       var cleared = false;
       for (final entry in tab.candidates.entries.toList(growable: false)) {
         final item = entry.value;
@@ -2316,7 +2376,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       title: title,
       mimeType: mime,
       thumbnail: thumbnail,
-      isPlaying: isPlaying,
+      isPlaying: playing,
       requestHeaders: requestHeaders,
       sourcePage: sourcePage ?? tab.url,
       alt: alt,
@@ -2351,6 +2411,9 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
           (existing.audioFormatId == null && candidate.audioFormatId != null) ||
           ((candidate.foundIn == 'video element' ||
                   candidate.foundIn == 'media element') &&
+              existing.sourcePage != candidate.sourcePage) ||
+          ((candidate.foundIn == 'video element' ||
+                  candidate.foundIn == 'media element') &&
               existing.isPlaying != candidate.isPlaying)) {
         final updated = MediaItem(
           url: existing.url,
@@ -2364,7 +2427,10 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
                   candidate.foundIn == 'media element'
               ? candidate.isPlaying
               : existing.isPlaying,
-          sourcePage: existing.sourcePage,
+          sourcePage: (candidate.foundIn == 'video element' ||
+                  candidate.foundIn == 'media element')
+              ? candidate.sourcePage
+              : existing.sourcePage,
           size: candidate.size ?? existing.size,
           alt: candidate.alt?.isNotEmpty == true ? candidate.alt : existing.alt,
           width: candidate.width ?? existing.width,
@@ -2388,6 +2454,9 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         );
         tab.candidates[existing.url] = updated;
         _scheduleCandidateRefresh(tab);
+        if (updated.type == 'video' && updated.isPlaying) {
+          _extractForClip(tab, updated.sourcePage);
+        }
       }
       return;
     }
@@ -2406,13 +2475,15 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     }
 
     add();
-    if (kind == 'video' && isPlaying && url.startsWith('blob:')) {
+    if (kind == 'video' && playing && url.startsWith('blob:')) {
       // If a playable direct result represents this clip, prefer it and stop
       // re-adding the blob fragment on later scans.
       for (final other in tab.candidates.values.toList(growable: false)) {
         if (other.type != 'video' || !other.isDownloadable) continue;
         if (other.url.startsWith('blob:')) continue;
-        if (!_matchesPlaying(other, candidate)) continue;
+        final embedMatch = other.foundIn == 'facebook embed' &&
+            _sameClipPage(other.sourcePage, candidate.sourcePage);
+        if (!embedMatch && !_matchesPlaying(other, candidate)) continue;
         tab.preferredDirectBlobs.add(url);
         if (!other.isPlaying) {
           tab.candidates[other.url] = other.withPlaying(true);
@@ -2422,6 +2493,11 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         _scheduleCandidateRefresh(tab);
         return;
       }
+    }
+    if (kind == 'video' && playing) {
+      // Reels change clips without a navigation the extractor sees, so pull
+      // the direct stream for the clip that is actually on screen.
+      _extractForClip(tab, candidate.sourcePage);
     }
     if (kind == 'video' && thumbnail != null && thumbnail.isNotEmpty) {
       tab.videoPoster = thumbnail;
@@ -2487,6 +2563,84 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       '',
     );
     return '${uri.host}$path';
+  }
+
+  /// Looser same-clip check used to group a playing blob with its direct
+  /// formats even when the resolutions differ (e.g. a 720p player blob and a
+  /// 1080p HLS result). Thumbnail/duration identify the clip; resolution does
+  /// not have to match.
+  bool _sameClipLoose(MediaItem a, MediaItem b) {
+    if (a.url == b.url) return true;
+    final ka = _normalizedCandidateKey(a.url);
+    final kb = _normalizedCandidateKey(b.url);
+    if (!ka.startsWith('blob:') && !kb.startsWith('blob:') && ka == kb) {
+      return true;
+    }
+    final ta = _thumbnailKey(a.thumbnail);
+    final tb = _thumbnailKey(b.thumbnail);
+    if (ta.isNotEmpty && ta == tb) return true;
+    final da = a.durationSeconds;
+    final db = b.durationSeconds;
+    return da != null &&
+        db != null &&
+        da > 0 &&
+        db > 0 &&
+        (da - db).abs() <= 1;
+  }
+
+  /// Same page path on the same host, ignoring query strings. Used to tell
+  /// whether extractor results belong to the clip page we actually extracted.
+  bool _sameClipPage(String? first, String? second) {
+    if (first == null || second == null) return false;
+    final a = Uri.tryParse(first);
+    final b = Uri.tryParse(second);
+    if (a == null || b == null) return false;
+    if (a.host.toLowerCase() != b.host.toLowerCase()) return false;
+    String path(Uri uri) {
+      final trimmed = uri.path.replaceAll(RegExp(r'/+$'), '');
+      return trimmed.isEmpty ? '/' : trimmed;
+    }
+
+    return path(a) == path(b);
+  }
+
+  bool _promoteDirectForBlob(
+    _BrowserTab tab,
+    String blobUrl,
+    String sourcePage,
+  ) {
+    if (!blobUrl.startsWith('blob:')) return false;
+    for (final other in tab.candidates.values.toList(growable: false)) {
+      if (other.type != 'video' || !other.isDownloadable) continue;
+      if (other.url.startsWith('blob:')) continue;
+      final isEmbed = other.foundIn == 'facebook embed' &&
+          _sameClipPage(other.sourcePage, sourcePage);
+      if (!isEmbed) continue;
+      tab.preferredDirectBlobs.add(blobUrl);
+      if (!other.isPlaying) {
+        tab.candidates[other.url] = other.withPlaying(true);
+      }
+      tab.candidates.remove(blobUrl);
+      tab.candidateKeys.removeWhere((key, value) => value == blobUrl);
+      _scheduleCandidateRefresh(tab);
+      return true;
+    }
+    return false;
+  }
+
+  void _extractForClip(_BrowserTab tab, String? sourcePage) {
+    final clipUrl = _extractionUrl(sourcePage ?? tab.url);
+    if (clipUrl.isEmpty) return;
+    if (!tab.extractedClips.add(clipUrl)) return;
+    tab.resolvingUntil = DateTime.now().add(const Duration(seconds: 25));
+    if (mounted && tab == _tab) setState(() {});
+    unawaited(_extractPageWithYtDlp(tab, clipUrl));
+  }
+
+  bool _isResolvingClip(MediaItem item) {
+    if (!item.isPlaying || !item.url.startsWith('blob:')) return false;
+    final until = _tab.resolvingUntil;
+    return until != null && DateTime.now().isBefore(until);
   }
 
   Future<int> _scanPage(_BrowserTab tab, {bool deep = true}) async {
@@ -2733,7 +2887,8 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     if (tab.candidates.isEmpty &&
         tab.candidateKeys.isEmpty &&
         !tab.blobVideoPlaying &&
-        tab.preferredDirectBlobs.isEmpty) {
+        tab.preferredDirectBlobs.isEmpty &&
+        tab.extractedClips.isEmpty) {
       return;
     }
     void clear() {
@@ -2741,6 +2896,8 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       tab.candidateKeys.clear();
       tab.expandedStreamUrls.clear();
       tab.preferredDirectBlobs.clear();
+      tab.extractedClips.clear();
+      tab.resolvingUntil = null;
       tab.blobVideoPlaying = false;
     }
 
@@ -2777,7 +2934,8 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
   void _scheduleYtDlpRetry(_BrowserTab tab, String pageUrl) {
     if (!tab.ytDlpRetried.add(pageUrl)) return;
     Future<void>.delayed(const Duration(seconds: 3), () {
-      if (!mounted || tab.url.trim() != pageUrl) return;
+      if (!mounted) return;
+      if (!_sameClipPage(_extractionUrl(tab.url.trim()), pageUrl)) return;
       _extractPageWithYtDlp(tab, pageUrl);
     });
   }
@@ -2888,7 +3046,28 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
             break;
           }
         }
+        if (playMatch == null) {
+          for (final item in results) {
+            if (item.type != 'video' || !item.isDownloadable) continue;
+            if (_sameClipLoose(item, playingCandidate)) {
+              playMatch = item;
+              break;
+            }
+          }
+        }
+        // We extracted the exact clip page; trust its first video result even
+        // when the extractor omits matching duration/thumbnail metadata.
+        if (playMatch == null &&
+            _sameClipPage(playingCandidate.sourcePage, extractUrl)) {
+          for (final item in results) {
+            if (item.type == 'video' && item.isDownloadable) {
+              playMatch = item;
+              break;
+            }
+          }
+        }
       }
+      if (playMatch != null) tab.resolvingUntil = null;
       for (final item in results) {
         final markPlaying = playMatch != null && identical(item, playMatch);
         _addCandidate(
@@ -3018,11 +3197,15 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
-                                      'PLAYING · Tap for download options',
+                                      _isResolvingClip(item)
+                                          ? 'Resolving direct source…'
+                                          : 'PLAYING · Tap for download options',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: AppText.label(11,
-                                          color: AppColors.forestAccent),
+                                          color: _isResolvingClip(item)
+                                              ? AppColors.forestMuted
+                                              : AppColors.forestAccent),
                                     ),
                                   ],
                                 ),
@@ -3859,15 +4042,14 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
           builder: (sheetContext, setSheetState) {
             final grouped = <String, Map<String, List<MediaItem>>>{};
             final playingVideos = _playingVideos;
+            final playingRef = playingVideos.isEmpty ? null : playingVideos.first;
             final hasDirectVideo = _candidates.values.any((item) =>
                 item.type == 'video' &&
                 !item.url.startsWith('blob:') &&
                 item.isDownloadable);
-            final playingOnlyBlob = hasDirectVideo &&
-                playingVideos.isNotEmpty &&
-                playingVideos.every((item) => item.url.startsWith('blob:'));
-            final hasPlayingVideo =
-                playingVideos.isNotEmpty && !playingOnlyBlob;
+            final hasPlayingVideo = playingVideos.isNotEmpty;
+            final restrictToPlaying =
+                SettingsService.instance.onlyPlayingVideo && playingRef != null;
             final playingGroups = <String>{
               for (final item in playingVideos)
                 if (item.groupTitle != null) item.groupTitle!,
@@ -3882,32 +4064,39 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
               if (!SettingsService.instance.passesSizeThreshold(item.size)) {
                 continue;
               }
-              // When the page exposes a real HLS/MP4 source, don't offer the
-              // partial browser blob capture, which often saves a tiny file.
-              // Keep it only when it is the clip actually playing (reel feeds),
-              // otherwise the finder would point at a preloaded next clip.
-              if (hasDirectVideo &&
-                  item.type == 'video' &&
-                  item.url.startsWith('blob:') &&
-                  !item.isPlaying) {
-                continue;
+              // While a clip is playing, only offer that clip's downloadable
+              // options instead of every preloaded/next video on the page.
+              if (restrictToPlaying && item.type != 'video') continue;
+              // Prefer a direct format for the same clip; hide the blob once a
+              // playable result represents it (even if resolutions differ).
+              if (item.type == 'video' && item.url.startsWith('blob:')) {
+                final hasSameClipDirect = _candidates.values.any((other) =>
+                    other.type == 'video' &&
+                    !other.url.startsWith('blob:') &&
+                    other.isDownloadable &&
+                    (_sameClipLoose(other, item) ||
+                        ((other.foundIn == 'yt-dlp on device' ||
+                                other.foundIn == 'facebook embed') &&
+                            _sameClipPage(
+                                other.sourcePage, item.sourcePage))));
+                if (hasSameClipDirect) continue;
+                if (hasDirectVideo && !item.isPlaying) continue;
               }
+              final matchesPlaying = !restrictToPlaying ||
+                  item.isPlaying ||
+                  playingKeys.contains(_normalizedCandidateKey(item.url)) ||
+                  _sameClipLoose(item, playingRef) ||
+                  (item.foundIn == 'yt-dlp on device' ||
+                          item.foundIn == 'facebook embed') &&
+                      _sameClipPage(item.sourcePage, playingRef.sourcePage) ||
+                  (item.groupTitle != null &&
+                      playingGroups.contains(item.groupTitle));
+              if (!matchesPlaying) continue;
               final lowQualityImage = item.type == 'image' &&
                   _isJunkImage(item.url, item.width, item.height, item.foundIn);
               final hideImageForPlaying = hasPlayingVideo &&
                   item.type == 'image' &&
                   item.foundIn != 'post images';
-              final hideVideoForPlaying = SettingsService
-                      .instance.onlyPlayingVideo &&
-                  hasPlayingVideo &&
-                  item.type == 'video' &&
-                  !item.isPlaying &&
-                  !playingKeys.contains(_normalizedCandidateKey(item.url)) &&
-                  (item.groupTitle == null ||
-                      !playingGroups.contains(item.groupTitle));
-              if (hideVideoForPlaying) {
-                continue;
-              }
               if (filterUnwanted && (lowQualityImage || hideImageForPlaying)) {
                 continue;
               }
@@ -3999,7 +4188,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${_candidates.length} item${_candidates.length == 1 ? '' : 's'} on this page',
+                            '$totalCount item${totalCount == 1 ? '' : 's'} on this page',
                             style: AppText.body(12,
                                 color: sheetContext.palette.mutedForeground),
                           ),
@@ -4151,7 +4340,9 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
                                                 : dashSegmented
                                                     ? 'Playlist stream · not supported yet'
                                                     : uri.scheme == 'blob'
-                                                        ? 'Browser blob · page-side capture available if readable'
+                                                        ? (_isResolvingClip(item)
+                                                            ? 'Resolving direct source…'
+                                                            : 'Browser blob · page-side capture available if readable')
                                                         : item.type == 'embed'
                                                             ? 'Embedded player · open it to detect its media'
                                                             : item.type.startsWith(
@@ -4394,8 +4585,9 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
   InAppWebViewSettings _webSettings(_BrowserTab tab) =>
       tab.webSettings ??= InAppWebViewSettings(
         javaScriptEnabled: true,
-        // Only Facebook gets gesture-free playback (Reels must start while
-        // scrolling); every other site keeps the default policy.
+        // Reel/short-video feeds (Facebook, X, Instagram, TikTok) get
+        // gesture-free playback so the next clip starts while scrolling;
+        // every other site keeps the default policy.
         mediaPlaybackRequiresUserGesture: !tab.mediaAutoPlay,
         allowsInlineMediaPlayback: true,
         supportMultipleWindows: true,
@@ -4463,9 +4655,9 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
   }
 
   void _syncMediaPlaybackPolicy(_BrowserTab tab, String url) {
-    final facebook = _isFacebookPage(url);
-    if (tab.mediaAutoPlay == facebook) return;
-    tab.mediaAutoPlay = facebook;
+    final autoPlay = _allowsGestureFreePlayback(url);
+    if (tab.mediaAutoPlay == autoPlay) return;
+    tab.mediaAutoPlay = autoPlay;
     tab.webSettings = null;
     final controller = tab.controller;
     if (controller == null) return;
@@ -5682,7 +5874,9 @@ class _BrowserTab {
   String? lastClickedUrl;
   DateTime? lastClickedAt;
   bool blobVideoPlaying = false;
+  DateTime? resolvingUntil;
   final Set<String> preferredDirectBlobs = {};
+  final Set<String> extractedClips = {};
   int generation = 0;
   Completer<File>? blobCapture;
   IOSink? blobSink;
