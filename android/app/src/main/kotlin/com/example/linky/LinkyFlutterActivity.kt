@@ -943,7 +943,12 @@ abstract class LinkyFlutterActivity : AudioServiceFragmentActivity() {
                 )
                 pendingSharedText = null
             }
-            pendingBrowserUrl?.let { shareChannel?.invokeMethod("openBrowser", it) }
+            pendingBrowserUrl?.let { url ->
+                deepLinkHandler.postDelayed(
+                    { shareChannel?.invokeMethod("openBrowser", url) },
+                    700,
+                )
+            }
             pendingBrowserUrl = null
         }
     }

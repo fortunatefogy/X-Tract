@@ -33,7 +33,7 @@ class AppUpdateService {
   static final AppUpdateService instance = AppUpdateService._();
 
   static const repository = 'fortunatefogy/X-Tract';
-  static const currentVersion = '0.1.16';
+  static const currentVersion = '0.1.17';
 
   Future<AppUpdateInfo?> check() async {
     final client = HttpClient()

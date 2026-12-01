@@ -91,6 +91,9 @@ Future<void> _initRemaining() async {
     ObserverService.instance.init().catchError((_) {}),
     VpnService.instance.init().catchError((_) {}),
   ]);
+  // Warm the VPN server directory in the background so the toggle and browser
+  // button act immediately without a fetch delay.
+  unawaited(VpnService.instance.loadServers(silent: true).catchError((_) {}));
   try {
     await PlatformExtractor().setYoutubeAuth(
       poToken: SettingsService.instance.youtubePoToken,

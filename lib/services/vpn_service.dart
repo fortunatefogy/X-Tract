@@ -42,8 +42,9 @@ class VpnService extends ChangeNotifier {
   VpnState _state = VpnState.idle;
   String _message = 'Off';
   String? _error;
-  bool _initialized = false;
+  Future<void>? _initFuture;
   bool _loading = false;
+  Future<void>? _loadFuture;
   bool _manualStop = false;
   bool _everConnected = false;
   bool _sawProgress = false;
@@ -128,9 +129,9 @@ class VpnService extends ChangeNotifier {
     return names;
   }
 
-  Future<void> init() async {
-    if (_initialized) return;
-    _initialized = true;
+  Future<void> init() => _initFuture ??= _initialize();
+
+  Future<void> _initialize() async {
     _channel.setMethodCallHandler(_onNative);
     try {
       final decoded = await _store.readMap();
@@ -153,12 +154,14 @@ class VpnService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> loadServers({bool force = false}) async {
-    if (_loading) return;
+  Future<void> loadServers({bool force = false, bool silent = false}) async {
+    if (_loading) return _loadFuture ?? Future<void>.value();
     if (_servers.isNotEmpty && !force) return;
     _loading = true;
+    final completer = Completer<void>();
+    _loadFuture = completer.future;
     final wasOn = isOn;
-    if (!wasOn) {
+    if (!wasOn && !silent) {
       _setState(VpnState.loading, 'Fetching VPN Gate servers…');
     } else {
       notifyListeners();
@@ -175,21 +178,24 @@ class VpnService extends ChangeNotifier {
       } else if (_selected != null) {
         _selected = _matchPersisted(fetched) ?? _selected;
       } else {
+        // Restore the server the user picked on a previous run.
         _selected = _matchPersisted(fetched) ?? fetched.first;
       }
-      if (!wasOn) {
+      if (!wasOn && !silent) {
         _setState(VpnState.ready, statusLabel);
       }
     } on VpnGateException catch (error) {
       _error = error.message;
-      if (!wasOn) _setState(VpnState.error, error.message);
+      if (!wasOn && !silent) _setState(VpnState.error, error.message);
     } catch (error) {
       _error = 'Could not load VPN servers.';
-      if (!wasOn) _setState(VpnState.error, _error!);
+      if (!wasOn && !silent) _setState(VpnState.error, _error!);
       debugPrint('VpnService: $error');
     } finally {
       _loading = false;
+      _loadFuture = null;
       notifyListeners();
+      completer.complete();
     }
   }
 

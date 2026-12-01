@@ -203,7 +203,9 @@ class _VpnSettingsSectionState extends State<VpnSettingsSection> {
                   const SizedBox(height: 2),
                   Text(
                     server == null
-                        ? 'Choose a server'
+                        ? service.isLoadingServers
+                            ? 'Loading servers…'
+                            : 'Choose a server'
                         : '${server.label} · ${server.ip} · ${server.pingMs} ms · ${server.speedLabel}',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -303,7 +305,14 @@ class _VpnSettingsSectionState extends State<VpnSettingsSection> {
       await service.loadServers(force: true);
       if (!context.mounted) return;
     }
-    if (service.servers.isEmpty) return;
+    if (service.servers.isEmpty) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(service.error ?? 'Could not load VPN servers.'),
+        ),
+      );
+      return;
+    }
     final selected = await showModalBottomSheet<VpnServer>(
       context: context,
       isScrollControlled: true,

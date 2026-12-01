@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../models/media_item.dart';
@@ -28,6 +29,7 @@ import '../../services/storage_service.dart';
 import '../../services/suggestions_service.dart';
 import '../../services/tiktok_resolver.dart';
 import '../../services/detection_log_service.dart';
+import '../../services/vpn_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/media_thumbnail.dart';
 import '../bookmarks/bookmarks_screen.dart';
@@ -382,13 +384,35 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         } catch (_) {}
         return window.__linkyLastThumbnail || null;
       };
+      const visibleArea = (el) => {
+        try {
+          const r = el.getBoundingClientRect();
+          const w = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+          const h = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+          return w * h;
+        } catch (_) { return 0; }
+      };
+      const isVisiblePlaying = (element) => {
+        try {
+          if (!element || element.paused || element.ended || element.readyState < 2) return false;
+          const area = visibleArea(element);
+          if (area <= 0) return false;
+          let larger = 0;
+          document.querySelectorAll('video').forEach(v => {
+            if (v === element || v.paused || v.ended || v.readyState < 2) return;
+            const a = visibleArea(v);
+            if (a > larger) larger = a;
+          });
+          return area >= larger;
+        } catch (_) { return false; }
+      };
       const reportMedia = (element) => {
         try {
           if (!element || !element.currentSrc) return;
           const kind = element.tagName === 'AUDIO' ? 'audio' : 'video';
           report(element.currentSrc, '', {
             kind,
-            isPlaying: !element.paused && !element.ended && element.readyState >= 2,
+            isPlaying: kind === 'video' && isVisiblePlaying(element),
             foundIn: 'media element',
             durationSeconds: Number.isFinite(element.duration) ? element.duration : null,
             size: sizeFor(element.currentSrc),
@@ -407,11 +431,28 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         };
       } catch (_) {}
       try {
-        ['play', 'loadedmetadata', 'durationchange', 'loadeddata'].forEach(name => {
+        ['play', 'pause', 'ended', 'loadedmetadata', 'durationchange', 'loadeddata'].forEach(name => {
           document.addEventListener(name, event => {
             if (event.target instanceof HTMLMediaElement) reportMedia(event.target);
           }, true);
         });
+      } catch (_) {}
+      try {
+        let scrollTimer = null;
+        const reportVisiblePlaying = () => {
+          let best = null;
+          let bestArea = 0;
+          document.querySelectorAll('video').forEach(v => {
+            if (v.paused || v.ended || v.readyState < 2) return;
+            const area = visibleArea(v);
+            if (area > bestArea) { bestArea = area; best = v; }
+          });
+          if (best) reportMedia(best);
+        };
+        window.addEventListener('scroll', () => {
+          if (scrollTimer) clearTimeout(scrollTimer);
+          scrollTimer = setTimeout(reportVisiblePlaying, 250);
+        }, true);
       } catch (_) {}
       try {
         if (!window.__linkyMseHooks && window.MediaSource) {
@@ -547,6 +588,25 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     };
     collectRoots(document, 0);
     const all = selector => roots.flatMap(root => { try { return Array.from(root.querySelectorAll(selector)); } catch (_) { return []; } });
+    const visibleArea = (el) => {
+      try {
+        const r = el.getBoundingClientRect();
+        const w = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+        const h = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+        return w * h;
+      } catch (_) { return 0; }
+    };
+    const pickPlayingVideo = () => {
+      let best = null;
+      let bestArea = 0;
+      all('video').forEach(v => {
+        if (v.paused || v.ended || v.readyState < 2) return;
+        const area = visibleArea(v);
+        if (area > bestArea) { bestArea = area; best = v; }
+      });
+      return best;
+    };
+    const playingVideo = pickPlayingVideo();
     const addSrcset = (value, kind) => {
       let best = null;
       let bestScore = -1;
@@ -561,7 +621,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       });
       if (best) add(best, kind);
     };
-    const hasPlayingVideo = all('video').some(media => !media.paused && !media.ended && media.readyState >= 2);
+    const hasPlayingVideo = playingVideo !== null;
     const sizeByName = Object.create(null);
     try {
       performance.getEntriesByType('resource').forEach(entry => {
@@ -586,7 +646,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     };
     all('video,audio').forEach(media => {
       const kind = media.tagName.toLowerCase();
-      const playing = kind === 'video' && !media.paused && !media.ended && media.readyState >= 2;
+      const playing = kind === 'video' && media === playingVideo;
       const src = media.currentSrc || media.src;
       const details = {isPlaying: playing, foundIn: kind === 'video' ? 'video element' : 'audio element'};
       if (kind === 'video') {
@@ -771,6 +831,21 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       } catch (_) {}
       return window.__linkyLastThumbnail || null;
     };
+    const visibleArea = (el) => {
+      try {
+        const r = el.getBoundingClientRect();
+        const w = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+        const h = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+        return w * h;
+      } catch (_) { return 0; }
+    };
+    let playingVideo = null;
+    let playingArea = 0;
+    document.querySelectorAll('video').forEach(v => {
+      if (v.paused || v.ended || v.readyState < 2) return;
+      const area = visibleArea(v);
+      if (area > playingArea) { playingArea = area; playingVideo = v; }
+    });
     try {
       document.querySelectorAll('video,audio,img').forEach(el => {
         if (el.tagName === 'IMG') {
@@ -800,7 +875,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
             const vw = Number(el.videoWidth) || undefined;
             const vh = Number(el.videoHeight) || undefined;
             add(src, 'video', {
-              isPlaying: !el.paused && !el.ended && el.readyState >= 2,
+              isPlaying: el === playingVideo,
               foundIn: 'video element',
               size: sizeOf(src),
               thumbnail: posterOf(el),
@@ -2198,16 +2273,28 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
       }
     }
     if (kind == 'video' && url.startsWith('blob:')) {
+      if (tab.preferredDirectBlobs.contains(url)) return;
       final hasExtractorVideo = tab.candidates.values.any((item) =>
           item.type == 'video' && item.formatId != null && item.isDownloadable);
       final host = Uri.tryParse(tab.url.trim())?.host.toLowerCase() ?? '';
       final isYouTube = host.endsWith('youtube.com') || host == 'youtu.be';
-      if (hasExtractorVideo || isYouTube) {
+      if (isYouTube) {
         if (tab.blobVideoPlaying != isPlaying) {
           tab.blobVideoPlaying = isPlaying;
           _scheduleCandidateRefresh(tab);
         }
         return;
+      }
+      if (hasExtractorVideo && !isPlaying) {
+        if (tab.blobVideoPlaying) {
+          tab.blobVideoPlaying = false;
+          _scheduleCandidateRefresh(tab);
+        }
+        return;
+      }
+      if (isPlaying && !tab.blobVideoPlaying) {
+        tab.blobVideoPlaying = true;
+        _scheduleCandidateRefresh(tab);
       }
     }
     // Only one video can be "currently playing"; a new play event clears the
@@ -2319,6 +2406,23 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     }
 
     add();
+    if (kind == 'video' && isPlaying && url.startsWith('blob:')) {
+      // If a playable direct result represents this clip, prefer it and stop
+      // re-adding the blob fragment on later scans.
+      for (final other in tab.candidates.values.toList(growable: false)) {
+        if (other.type != 'video' || !other.isDownloadable) continue;
+        if (other.url.startsWith('blob:')) continue;
+        if (!_matchesPlaying(other, candidate)) continue;
+        tab.preferredDirectBlobs.add(url);
+        if (!other.isPlaying) {
+          tab.candidates[other.url] = other.withPlaying(true);
+        }
+        tab.candidates.remove(url);
+        tab.candidateKeys.removeWhere((key, value) => value == url);
+        _scheduleCandidateRefresh(tab);
+        return;
+      }
+    }
     if (kind == 'video' && thumbnail != null && thumbnail.isNotEmpty) {
       tab.videoPoster = thumbnail;
     }
@@ -2347,6 +2451,42 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     return uri
         .replace(queryParameters: sorted.isEmpty ? null : sorted, fragment: '')
         .toString();
+  }
+
+  /// Whether an extracted result represents the clip currently playing in the
+  /// page. Reel feeds preload the next clip, so URL/thumbnail/duration matching
+  /// is used instead of assuming the first extractor result is current.
+  bool _matchesPlaying(MediaItem a, MediaItem b) {
+    if (a.url == b.url) return true;
+    final ka = _normalizedCandidateKey(a.url);
+    final kb = _normalizedCandidateKey(b.url);
+    if (!ka.startsWith('blob:') && !kb.startsWith('blob:') && ka == kb) {
+      return true;
+    }
+    final ta = _thumbnailKey(a.thumbnail);
+    final tb = _thumbnailKey(b.thumbnail);
+    if (ta.isNotEmpty && ta == tb) return true;
+    final da = a.durationSeconds;
+    final db = b.durationSeconds;
+    if (da != null && db != null && da > 0 && db > 0 && (da - db).abs() <= 1) {
+      if (a.width != null && b.width != null && a.width != b.width) return false;
+      if (a.height != null && b.height != null && a.height != b.height) {
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  String _thumbnailKey(String? url) {
+    if (url == null || url.isEmpty) return '';
+    final uri = Uri.tryParse(url);
+    if (uri == null) return url;
+    final path = uri.path.replaceFirst(
+      RegExp(r'\.(jpe?g|png|webp|gif|avif)$', caseSensitive: false),
+      '',
+    );
+    return '${uri.host}$path';
   }
 
   Future<int> _scanPage(_BrowserTab tab, {bool deep = true}) async {
@@ -2592,13 +2732,15 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     tab.generation++;
     if (tab.candidates.isEmpty &&
         tab.candidateKeys.isEmpty &&
-        !tab.blobVideoPlaying) {
+        !tab.blobVideoPlaying &&
+        tab.preferredDirectBlobs.isEmpty) {
       return;
     }
     void clear() {
       tab.candidates.clear();
       tab.candidateKeys.clear();
       tab.expandedStreamUrls.clear();
+      tab.preferredDirectBlobs.clear();
       tab.blobVideoPlaying = false;
     }
 
@@ -2640,18 +2782,41 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     });
   }
 
+  /// X's media viewer keeps the original status in the path while the clip the
+  /// user is watching is named by `currentTweet`/`currentTweetUser`. Extracting
+  /// the path grabs the wrong (usually next) clip, so normalize to the status
+  /// URL of the visible clip.
+  String _extractionUrl(String pageUrl) {
+    final uri = Uri.tryParse(pageUrl);
+    if (uri == null) return pageUrl;
+    final host = uri.host.toLowerCase();
+    final isX = host == 'x.com' ||
+        host.endsWith('.x.com') ||
+        host == 'twitter.com' ||
+        host.endsWith('.twitter.com');
+    if (!isX) return pageUrl;
+    if (!uri.path.toLowerCase().contains('mediaviewer')) return pageUrl;
+    final tweet = uri.queryParameters['currentTweet'];
+    final user = uri.queryParameters['currentTweetUser'];
+    if (tweet == null || tweet.isEmpty || user == null || user.isEmpty) {
+      return pageUrl;
+    }
+    return 'https://x.com/$user/status/$tweet';
+  }
+
   Future<void> _extractPageWithYtDlp(
     _BrowserTab tab,
     String pageUrl,
   ) async {
     final uri = Uri.tryParse(pageUrl);
     if (uri == null || !{'http', 'https'}.contains(uri.scheme)) return;
+    final extractUrl = _extractionUrl(pageUrl);
     if (SettingsService.instance.onlySupportedSites &&
-        !SettingsService.instance.isSupportedSite(pageUrl)) {
+        !SettingsService.instance.isSupportedSite(extractUrl)) {
       DetectionLogService.instance.log(
         'yt-dlp',
         'skipped',
-        pageUrl,
+        extractUrl,
         detail: 'Site is not in the supported list.',
       );
       return;
@@ -2659,18 +2824,18 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     if (tab.ytDlpInspectedUrl == pageUrl) return;
     tab.ytDlpInspectedUrl = pageUrl;
     final generation = tab.generation;
-    DetectionLogService.instance.log('yt-dlp', 'start', pageUrl);
+    DetectionLogService.instance.log('yt-dlp', 'start', extractUrl);
     try {
       final cookieText = await PlatformExtractor().cookieTextFor(
-        pageUrl,
+        extractUrl,
         webViewController: tab.controller,
       );
       var results = await PlatformExtractor().extract(
-        pageUrl,
+        extractUrl,
         cookieText: cookieText,
       );
-      if (results.isEmpty && TiktokResolver.isTiktok(pageUrl)) {
-        final item = await TiktokResolver.instance.resolve(pageUrl);
+      if (results.isEmpty && TiktokResolver.isTiktok(extractUrl)) {
+        final item = await TiktokResolver.instance.resolve(extractUrl);
         if (item != null) results = [item];
       }
       if (!mounted ||
@@ -2703,15 +2868,29 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         tab.ytDlpInspectedUrl = null;
         _scheduleYtDlpRetry(tab, pageUrl);
       }
-      final hadPlayingVideo = tab.candidates.values
-          .any((item) => item.type == 'video' && item.isPlaying);
-      var markedPlaying = false;
+      // Match the extractor result to the clip that is actually playing in the
+      // page instead of assuming the first result is the current reel. On reel
+      // feeds the first result is often the next video, which used to steal
+      // the playing marker from the visible clip.
+      MediaItem? playingCandidate;
+      for (final item in tab.candidates.values) {
+        if (item.type == 'video' && item.isPlaying) {
+          playingCandidate = item;
+          break;
+        }
+      }
+      MediaItem? playMatch;
+      if (playingCandidate != null) {
+        for (final item in results) {
+          if (item.type != 'video' || !item.isDownloadable) continue;
+          if (_matchesPlaying(item, playingCandidate)) {
+            playMatch = item;
+            break;
+          }
+        }
+      }
       for (final item in results) {
-        final markPlaying = item.type == 'video' &&
-            item.isDownloadable &&
-            hadPlayingVideo &&
-            !markedPlaying;
-        if (markPlaying) markedPlaying = true;
+        final markPlaying = playMatch != null && identical(item, playMatch);
         _addCandidate(
           tab,
           item.url,
@@ -2734,7 +2913,7 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
           audioMimeType: item.audioMimeType,
           groupTitle: item.groupTitle,
           qualityLabel: item.qualityLabel,
-          sourcePage: item.sourcePage ?? pageUrl,
+          sourcePage: item.sourcePage ?? extractUrl,
           isPlaying: markPlaying,
         );
       }
@@ -2745,10 +2924,21 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
             value.isPlaying);
         void prune() {
           if (removedPlayingBlob) tab.blobVideoPlaying = true;
-          tab.candidates.removeWhere((key, value) =>
-              value.type == 'video' && value.url.startsWith('blob:'));
+          final removeKeys = <String>{};
+          for (final entry in tab.candidates.entries) {
+            final value = entry.value;
+            if (value.type != 'video' || !value.url.startsWith('blob:')) {
+              continue;
+            }
+            // Keep the playing blob only when no direct result represents it.
+            if (playMatch == null && value.isPlaying) continue;
+            removeKeys.add(entry.key);
+          }
+          for (final key in removeKeys) {
+            tab.candidates.remove(key);
+          }
           tab.candidateKeys
-              .removeWhere((key, value) => value.startsWith('blob:'));
+              .removeWhere((key, value) => removeKeys.contains(value));
         }
 
         if (tab == _tab) {
@@ -3208,6 +3398,18 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         );
         return;
       }
+      if (!await _isPlayableCapture(file)) {
+        try {
+          await file.delete();
+        } catch (_) {}
+        if (!mounted) return;
+        _showTopToast(
+          'This stream is fragmented and cannot be saved as a video. '
+          'Use the direct X/HLS format instead.',
+          error: true,
+        );
+        return;
+      }
       await _registerCaptured(file, item);
       if (!mounted) return;
       _showTopToast(
@@ -3397,6 +3599,79 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     } catch (_) {}
   }
 
+  /// True when the captured file is a standalone playable container. MSE
+  /// captures can be bare `moof/mdat` fragments with no `moov`; those are not
+  /// playable and must not be reported as successful downloads.
+  Future<bool> _isPlayableCapture(File file) async {
+    final lower = file.path.toLowerCase();
+    if (lower.endsWith('.webm') || lower.endsWith('.mkv')) {
+      try {
+        final head = await _readCaptureBytes(file, 0, 4);
+        return head.length == 4 &&
+            head[0] == 0x1A &&
+            head[1] == 0x45 &&
+            head[2] == 0xDF &&
+            head[3] == 0xA3;
+      } catch (_) {
+        return false;
+      }
+    }
+    if (!(lower.endsWith('.mp4') ||
+        lower.endsWith('.m4a') ||
+        lower.endsWith('.mov'))) {
+      return true;
+    }
+    try {
+      final length = await file.length();
+      if (length < 4096) return false;
+      const window = 2 * 1024 * 1024;
+      final headLength = length < window ? length : window;
+      final head = await _readCaptureBytes(file, 0, headLength);
+      final tailStart = length > window ? length - window : 0;
+      final tail = tailStart == 0
+          ? head
+          : await _readCaptureBytes(file, tailStart, length - tailStart);
+      final hasFtyp = _hasMp4Atom(head, 'ftyp');
+      final hasMoov = _hasMp4Atom(head, 'moov') || _hasMp4Atom(tail, 'moov');
+      return hasFtyp && hasMoov;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<int>> _readCaptureBytes(
+    File file,
+    int start,
+    int length,
+  ) async {
+    if (length <= 0) return const [];
+    final handle = await file.open();
+    try {
+      await handle.setPosition(start);
+      return await handle.read(length);
+    } finally {
+      await handle.close();
+    }
+  }
+
+  bool _hasMp4Atom(List<int> bytes, String type) {
+    final code = type.codeUnits;
+    for (var i = 4; i + 8 <= bytes.length; i++) {
+      if (bytes[i] != code[0] ||
+          bytes[i + 1] != code[1] ||
+          bytes[i + 2] != code[2] ||
+          bytes[i + 3] != code[3]) {
+        continue;
+      }
+      final size = (bytes[i - 4] << 24) |
+          (bytes[i - 3] << 16) |
+          (bytes[i - 2] << 8) |
+          bytes[i - 1];
+      if (size >= 8) return true;
+    }
+    return false;
+  }
+
   Future<File?> _saveMseCapture(_BrowserTab tab, String blobUrl) async {
     final sessionId = tab.mseSessionsByUrl[blobUrl];
     if (sessionId == null) return null;
@@ -3428,8 +3703,14 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         '$base.mp4',
       );
       if (muxed != null && await File(muxed).exists()) {
-        await _cleanupMseSession(tab, sessionId);
-        return File(muxed);
+        final muxedFile = File(muxed);
+        if (await _isPlayableCapture(muxedFile)) {
+          await _cleanupMseSession(tab, sessionId);
+          return muxedFile;
+        }
+        try {
+          await muxedFile.delete();
+        } catch (_) {}
       }
     }
     final primary = video ?? audio!;
@@ -3437,6 +3718,13 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
     final target = File('$base.$extension');
     try {
       await primary.file.copy(target.path);
+      if (!await _isPlayableCapture(target)) {
+        try {
+          await target.delete();
+        } catch (_) {}
+        await _cleanupMseSession(tab, sessionId);
+        return null;
+      }
       await _cleanupMseSession(tab, sessionId);
       return target;
     } catch (_) {
@@ -3596,9 +3884,12 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
               }
               // When the page exposes a real HLS/MP4 source, don't offer the
               // partial browser blob capture, which often saves a tiny file.
+              // Keep it only when it is the clip actually playing (reel feeds),
+              // otherwise the finder would point at a preloaded next clip.
               if (hasDirectVideo &&
                   item.type == 'video' &&
-                  item.url.startsWith('blob:')) {
+                  item.url.startsWith('blob:') &&
+                  !item.isPlaying) {
                 continue;
               }
               final lowQualityImage = item.type == 'image' &&
@@ -4980,13 +5271,13 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
   Widget _browserToolbar(BuildContext context) {
     return Padding(
       padding: EdgeInsets.fromLTRB(
-          16, 8, 16, MediaQuery.viewPaddingOf(context).bottom + 8),
+          12, 8, 12, MediaQuery.viewPaddingOf(context).bottom + 8),
       child: Container(
-        height: 60,
+        height: 56,
         padding: const EdgeInsets.symmetric(horizontal: 6),
         decoration: BoxDecoration(
           color: AppColors.forestSurface,
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(color: AppColors.forestBorder),
           boxShadow: [
             BoxShadow(
@@ -4999,12 +5290,14 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
         child: Row(
           children: [
             _toolButton(
-              icon: HugeIcons.strokeRoundedArrowLeft01,
+              icon: Icons.arrow_back_rounded,
+              label: 'Back',
               tooltip: 'Back',
               onTap: _handleBack,
             ),
             _toolButton(
-              icon: HugeIcons.strokeRoundedArrowRight01,
+              icon: Icons.arrow_forward_rounded,
+              label: 'Forward',
               tooltip: 'Forward',
               onTap: _tab.canGoForward
                   ? () async {
@@ -5014,15 +5307,17 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
                   : null,
             ),
             _toolButton(
-              icon: HugeIcons.strokeRoundedHome02,
+              icon: _tab.showHome ? Icons.home_rounded : Icons.home_outlined,
+              label: 'Home',
               tooltip: 'Start page',
               highlighted: _tab.showHome,
               onTap: _goHome,
             ),
             _toolButton(
               icon: _tab.desktopMode
-                  ? HugeIcons.strokeRoundedSmartPhone01
-                  : HugeIcons.strokeRoundedComputer,
+                  ? Icons.smartphone_rounded
+                  : Icons.desktop_windows_outlined,
+              label: _tab.desktopMode ? 'Mobile' : 'Desktop',
               tooltip: _tab.desktopMode
                   ? 'Switch to mobile site'
                   : 'Switch to desktop site',
@@ -5030,14 +5325,17 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
               onTap: _toggleDesktopMode,
             ),
             _toolButton(
-              icon: HugeIcons.strokeRoundedDownload01,
+              icon: Icons.download_outlined,
+              label: 'Media',
               tooltip: 'Media found on this page',
-              highlighted: true,
+              highlighted: _candidates.isNotEmpty,
               badge: _candidates.isEmpty ? null : '${_candidates.length}',
               onTap: _candidates.isEmpty ? null : _showCandidates,
             ),
+            _vpnToolButton(),
             _toolButton(
-              icon: HugeIcons.strokeRoundedSquare,
+              icon: Icons.tab_unselected,
+              label: 'Tabs',
               tooltip: 'Tabs',
               badge: '${_tabs.length}',
               onTap: _showTabsSheet,
@@ -5068,67 +5366,140 @@ class _MediaBrowserScreenState extends State<MediaBrowserScreen>
   }
 
   Widget _toolButton({
-    required List<List<dynamic>> icon,
+    required IconData icon,
+    required String label,
     required String tooltip,
     required VoidCallback? onTap,
     bool highlighted = false,
     String? badge,
+    bool loading = false,
+    Color? colorOverride,
   }) {
     final enabled = onTap != null;
+    final accent = highlighted && enabled;
+    final iconColor = colorOverride ??
+        (!enabled
+            ? AppColors.forestMuted.withValues(alpha: 0.6)
+            : accent
+                ? AppColors.forestAccent
+                : AppColors.forestText);
+    final labelColor = accent ? AppColors.forestAccent : AppColors.forestMuted;
     return Expanded(
       child: Center(
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Tooltip(
-              message: tooltip,
-              child: Material(
-                color: highlighted
-                    ? AppAccent.current.accentDark
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(14),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: onTap,
-                  child: SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: HugeIcon(icon: 
-                      icon,
-                      size: 20,
-                      color: !enabled
-                          ? AppColors.forestMuted.withValues(alpha: 0.6)
-                          : highlighted
-                              ? AppColors.forestAccent
-                              : AppColors.forestText,
-                    ),
+        child: Semantics(
+          button: true,
+          label: tooltip,
+          child: Tooltip(
+            message: tooltip,
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: onTap,
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 2, horizontal: 1),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Stack(
+                        clipBehavior: Clip.none,
+                        alignment: Alignment.center,
+                        children: [
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: accent
+                                  ? AppAccent.current.accentDark
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: loading
+                                ? SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: iconColor,
+                                    ),
+                                  )
+                                : Icon(icon, size: 18, color: iconColor),
+                          ),
+                          if (badge != null)
+                            Positioned(
+                              top: -4,
+                              right: -2,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 4, vertical: 1),
+                                constraints: const BoxConstraints(minWidth: 15),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primary,
+                                  shape: BoxShape.circle,
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  badge,
+                                  style: AppText.body(10,
+                                      weight: FontWeight.w800,
+                                      color: Colors.white),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.body(
+                          9,
+                          weight: accent ? FontWeight.w700 : FontWeight.w500,
+                          color: labelColor,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-            if (badge != null)
-              Positioned(
-                top: 4,
-                right: 4,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                  constraints: const BoxConstraints(minWidth: 15),
-                  decoration: BoxDecoration(
-                    color: AppColors.primary,
-                    shape: BoxShape.circle,
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    badge,
-                    style: AppText.body(11,
-                        weight: FontWeight.w800, color: Colors.white),
-                  ),
-                ),
-              ),
-          ],
+          ),
         ),
       ),
+    );
+  }
+
+  /// VPN on/off only. Server choice and details live in main Settings.
+  Widget _vpnToolButton() {
+    return ListenableBuilder(
+      listenable: VpnService.instance,
+      builder: (context, _) {
+        final vpn = VpnService.instance;
+        final on = vpn.isOn;
+        final busy = vpn.isBusy;
+        final failed = vpn.state == VpnState.error;
+        return _toolButton(
+          icon: on ? Icons.shield : Icons.shield_outlined,
+          label: 'VPN',
+          tooltip: failed
+              ? (vpn.error ?? 'VPN error')
+              : busy
+                  ? 'VPN busy'
+                  : on
+                      ? 'Turn VPN off'
+                      : 'Turn VPN on',
+          highlighted: on && !failed,
+          loading: busy,
+          colorOverride: failed ? const Color(0xFFFF8A8E) : null,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            vpn.toggle();
+          },
+        );
+      },
     );
   }
 
@@ -5311,6 +5682,7 @@ class _BrowserTab {
   String? lastClickedUrl;
   DateTime? lastClickedAt;
   bool blobVideoPlaying = false;
+  final Set<String> preferredDirectBlobs = {};
   int generation = 0;
   Completer<File>? blobCapture;
   IOSink? blobSink;
